@@ -1,4 +1,4 @@
-// Provider names, and the one place that turns a name and environment variables into a Provider. Reads only the
+// Provider names, and the one place that turns a name and environment variables into a Provider. Goes only by the
 // variables it is given, and never prints a key or a private base URL.
 import Anthropic from "@anthropic-ai/sdk";
 import type { Provider } from "./provider.js";
@@ -47,29 +47,55 @@ export function splitModel(spec: string | undefined, providers?: CustomProviders
 }
 
 /**
- * The Provider for a name; undefined for anthropic (the Agent's default, which also handles compatible
- * mode). Throws when a provider lacks what it needs.
+ * The SDK's client for a provider of the user's own, which gets its own key and nothing else. The SDK adds the headers of
+ * ANTHROPIC_CUSTOM_HEADERS to every client it makes; they are for Anthropic, so the variable is away for that moment.
+ * Don't call withOptions() on it: that makes a new client, which reads the variable again.
  */
-export function createProvider(name: ProviderName, env: Env, providers?: CustomProviders): Provider | undefined {
+function ownClient(options: { baseURL: string; apiKey: string; maxRetries?: number }): Anthropic {
+  const headers = process.env.ANTHROPIC_CUSTOM_HEADERS;
+  delete process.env.ANTHROPIC_CUSTOM_HEADERS;
+  try {
+    return new Anthropic({ ...options, authToken: null });
+  } finally {
+    if (headers !== undefined) process.env.ANTHROPIC_CUSTOM_HEADERS = headers;
+  }
+}
+
+/**
+ * The Provider for a name; undefined for anthropic (the Agent's default, which also handles compatible
+ * mode). Throws when a provider lacks what it needs. `maxRetries`: retries of one request, else each provider's own number.
+ */
+export function createProvider(
+  name: ProviderName,
+  env: Env,
+  providers?: CustomProviders,
+  { maxRetries }: { maxRetries?: number } = {},
+): Provider | undefined {
+  const retries = maxRetries === undefined ? {} : { maxRetries };
   const spec = custom(name, providers);
   if (spec) {
     const apiKey = spec.keyEnv ? env[spec.keyEnv] : undefined;
     if (spec.keyEnv && !apiKey) throw new Error(`the ${name} provider needs ${spec.keyEnv}`);
     if (spec.api === "anthropic")
       // A third-party Messages endpoint: standard fields only (compatible mode).
-      return new AnthropicProvider({ client: new Anthropic({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY }), compat: true });
-    if (spec.api === "responses") return new ResponsesProvider({ name, baseURL: spec.baseURL, apiKey });
-    return new ChatProvider({ name, baseURL: spec.baseURL, apiKey });
+      return new AnthropicProvider({
+        name,
+        client: ownClient({ baseURL: spec.baseURL, apiKey: apiKey ?? NO_KEY, ...retries }),
+        compat: true,
+        hideAddress: true,
+      });
+    if (spec.api === "responses") return new ResponsesProvider({ name, baseURL: spec.baseURL, apiKey, ...retries });
+    return new ChatProvider({ name, baseURL: spec.baseURL, apiKey, ...retries });
   }
   switch (name) {
     case "anthropic":
       return undefined;
     case "openai":
       if (!env.OPENAI_API_KEY) throw new Error("the openai provider needs OPENAI_API_KEY");
-      return new ResponsesProvider({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseURL: env.OPENAI_BASE_URL } : {}) });
+      return new ResponsesProvider({ apiKey: env.OPENAI_API_KEY, ...(env.OPENAI_BASE_URL ? { baseURL: env.OPENAI_BASE_URL } : {}), ...retries });
     case "openai-compatible":
       if (!env.OPENAI_BASE_URL) throw new Error("the openai-compatible provider needs OPENAI_BASE_URL (and usually OPENAI_API_KEY)");
-      return new ChatProvider({ baseURL: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY });
+      return new ChatProvider({ baseURL: env.OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY, ...retries });
   }
   throw new Error(`unknown provider "${name}"`);
 }

@@ -1,7 +1,7 @@
 // The approval prompt. It takes the place of the input area while a write or a command waits: a bold
 // question, the command or the diff, then `❯ 1. Yes` / `2. Yes, always …` / `3. No, tell pure why`,
-// answered with y, a, n, the digits, or ↑↓ and Enter. "No" opens a one-line field for the reason. A call a hook
-// sends through approval (a protected path, say) is asked every time: it shows the reason and has no "always".
+// answered with y, a, n, the digits, or ↑↓ and Enter. "No" opens a one-line field for the reason. A call that comes
+// with a reason (a hook's, for a protected path say, or plan mode's) is asked every time: it shows it and has no "always".
 import { normalize, sep } from "node:path";
 import { editHunks, safe, type Look } from "./blocks.js";
 import { diffView, type DiffRow } from "./diff.js";
@@ -17,7 +17,7 @@ export interface ApprovalRequest {
   name: string;
   input: unknown;
   permission: string;
-  /** Why a hook asks; such a call is asked every time, so there is no "always". */
+  /** Why it asks though a rule may cover it: a hook's reason, or plan mode's. Such a call is asked every time, so there is no "always". */
   reason?: string;
 }
 
@@ -42,7 +42,7 @@ export type Always =
   | { kind: "tool"; text: string };
 
 /**
- * What "always" covers for a call that asks; undefined when only a one-time yes is possible, as a hook asks. `bash`:
+ * What "always" covers for a call that asks; undefined when only a one-time yes is possible, as it comes with a reason. `bash`:
  * shell commands run in bash (see commandRules). `more`: see rulesText.
  */
 export function alwaysOf({ name, input, permission, reason }: Omit<ApprovalRequest, "id">, bash: boolean, more?: string): Always | undefined {
@@ -68,7 +68,7 @@ const field = (input: unknown, k: string) => {
 const BLANK = /(?<!\p{Emoji})\ufe0f|(?![\ufe0f \u3000])[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zs}\u2800]/gu;
 
 /** Text that the user decides about, with every character in sight: what shows nothing by itself is an escape. */
-const exact = (s: string): string =>
+export const exact = (s: string): string =>
   safe(s).replace(BLANK, (ch) => {
     const code = ch.codePointAt(0)!.toString(16).padStart(4, "0");
     return code.length > 4 ? `\\u{${code}}` : `\\u${code}`;
@@ -131,7 +131,7 @@ export class ApprovalPrompt {
     return ""; // only a one-time yes: the option is not shown
   }
 
-  /** The options, in order: no "always" when a hook asks. */
+  /** The options, in order: no "always" for a call that comes with a reason. */
   private get choices(): Choice[] {
     return this.request.reason ? ["yes", "no"] : ["yes", "always", "no"];
   }

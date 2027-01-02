@@ -14,6 +14,16 @@ export const c = {
   gray: paint("90"),
 };
 
+/** `safe` text on one line: a warning may quote a name from a file, which can have line breaks. */
+export const oneLine = (s: string) =>
+  safe(
+    s
+      .split(/[\r\n]/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(" "),
+  );
+
 /**
  * Text from the model or a tool, made safe for the terminal: control characters other than newline
  * and tab are shown as visible escapes, so output can't move the cursor, retitle the window, write

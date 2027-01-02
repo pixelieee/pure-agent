@@ -2,6 +2,9 @@
 // always wins over a saved key.
 import fs from "node:fs";
 import path from "node:path";
+import { changeFile } from "../common/change-file.js";
+import { readText } from "../common/read-text.js";
+import { sweepTemporary } from "../common/replace-file.js";
 
 export const KEY_VARS = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" } as const;
 export type SetupProvider = keyof typeof KEY_VARS;
@@ -23,20 +26,32 @@ export const credentialsFile = (home: string) => path.join(home, "credentials.js
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
 export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 
-/**
- * What the credentials file holds; empty when there is no file. Any other failure throws an error that names the file
- * and never quotes it: JSON.parse's own message would show a piece of a key.
- */
-export function readCredentials(home: string): Record<string, unknown> {
-  const file = credentialsFile(home);
-  let text: string;
+/** The names of keys that the credentials file loads. A *_BASE_URL is loaded only with its key. */
+export const SAVED_KEY = /^[A-Z][A-Z0-9_]*_API_KEY$/;
+
+/** Whether two names are one environment variable: on Windows case does not matter. */
+export const sameVariable = (a: string, b: string): boolean => (process.platform === "win32" ? a.toUpperCase() === b.toUpperCase() : a === b);
+
+/** The variable of the address that is saved with a key, and only ever used with it; the name as it is when it is no *_API_KEY. */
+export const urlOf = (key: string): string => key.replace(/API_KEY$/i, "BASE_URL");
+
+/** The variables of the built-in providers: their keys and their addresses. */
+export const BUILTIN_VARS: readonly string[] = Object.values(KEY_VARS).flatMap((key) => [key, urlOf(key)]);
+
+/** The text of the credentials file; undefined when there is none. */
+function textOf(file: string): string | undefined {
   try {
-    text = fs.readFileSync(file, "utf8");
+    return readText(file);
   } catch (err) {
     const { code } = err as NodeJS.ErrnoException;
-    if (code === "ENOENT") return {};
+    if (code === "ENOENT") return undefined;
     throw new Error(`cannot read ${file} (${code})`);
   }
+}
+
+/** What is in the text of the credentials file. The error names the file and never quotes it: JSON.parse's own message would show a piece of a key. */
+function parse(file: string, text: string | undefined): Record<string, unknown> {
+  if (text === undefined) return {};
   let saved: unknown;
   try {
     saved = JSON.parse(text);
@@ -45,6 +60,23 @@ export function readCredentials(home: string): Record<string, unknown> {
   }
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error(`${file} does not hold a JSON object`);
   return saved as Record<string, unknown>;
+}
+
+/** What the credentials file holds; empty when there is no file. Throws when it can't be read. */
+export function readCredentials(home: string): Record<string, unknown> {
+  const file = credentialsFile(home);
+  return parse(file, textOf(file));
+}
+
+/** Non-`SAVED` variable names with a non-empty string in `credentials.json`, which `loadCredentials()` does not read. */
+export function unreadSavedKeys(home: string): string[] {
+  try {
+    return Object.entries(readCredentials(home))
+      .filter(([name, v]) => !SAVED.test(name) && typeof v === "string" && v.trim() !== "")
+      .map(([name]) => name);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -102,11 +134,23 @@ export function shellEnv(env: Vars): Vars {
   return process.platform === "win32" ? Object.fromEntries(Object.entries(env).map(([name, v]) => [name.toUpperCase(), v])) : { ...env };
 }
 
+/** Remove the temporary files that a killed process left beside the credentials file, where a link leads: they have keys in them. */
+function sweepLeft(home: string): void {
+  let file = credentialsFile(home);
+  try {
+    file = fs.realpathSync.native(file);
+  } catch {
+    // None yet.
+  }
+  sweepTemporary(path.dirname(file), path.basename(file));
+}
+
 /**
  * Put saved keys (and endpoints) into `env` where it has none; the environment always wins. An endpoint and its key
  * are used together or not at all. `warn` hears why saved ones are not used.
  */
 export function loadCredentials(home: string, env: Vars, warn: (msg: string) => void = () => {}): void {
+  sweepLeft(home);
   let saved: Record<string, unknown>;
   try {
     saved = readCredentials(home);
@@ -124,7 +168,7 @@ export function loadCredentials(home: string, env: Vars, warn: (msg: string) => 
   for (const [name, v] of Object.entries(saved)) if (SAVED.test(name) && !apart.has(name) && typeof v === "string" && v && !env[name]) env[name] = v;
 }
 
-/** What the file holds, to be changed. Throws a message for the user when it can't be read: a new file would lose the keys in it. */
+/** What the file holds, for a change of it. Throws as saveCredentials() does. */
 export function credentialsToChange(home: string): Record<string, unknown> {
   try {
     return readCredentials(home);
@@ -134,14 +178,33 @@ export function credentialsToChange(home: string): Record<string, unknown> {
 }
 
 /**
+ * Take the rights of other people from the file (POSIX). The owner's stay: one that is read-only for the user is not written.
+ * Throws when that can't be done, such as for a file of another owner; `end` closes the message.
+ */
+function keepPrivate(file: string, end: string): void {
+  const stats = process.platform === "win32" ? undefined : fs.statSync(file, { throwIfNoEntry: false });
+  if (!stats?.isFile() || !(stats.mode & 0o077)) return;
+  try {
+    fs.chmodSync(file, stats.mode & 0o700);
+  } catch (err) {
+    const why = (err as NodeJS.ErrnoException).code ?? (err as Error).message;
+    throw new Error(`other people can read ${file}, and pure can't change that (${why}): ${end}`);
+  }
+}
+
+/**
  * Save keys (and endpoints) by variable, readable only by the user (0600; on Windows the file sits in the user's
- * profile); undefined removes one. Throws, and writes nothing, when there is a file that can't be read: the keys in it would be lost.
+ * profile); undefined removes one. The file is replaced as a whole, and what another pure saves meanwhile is kept. Throws, and writes
+ * nothing, when there is a file that can't be read: the keys in it would be lost.
  */
 export function saveCredentials(home: string, vars: Vars): string {
   const file = credentialsFile(home);
-  const saved = credentialsToChange(home);
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, JSON.stringify({ ...saved, ...vars }, null, 2) + "\n", { mode: 0o600 });
-  fs.chmodSync(file, 0o600);
+  credentialsToChange(home); // a file that can't be read: says so for the user
+  sweepLeft(home);
+  // Before, as the new file takes the mode of the old one.
+  keepPrivate(file, "nothing was saved; change its rights or move it, then try again");
+  changeFile(file, (text) => JSON.stringify({ ...parse(file, text), ...vars }, null, 2) + "\n");
+  // Another program may have made it meanwhile, or the disk knows no rights.
+  keepPrivate(file, "what you saved is in it; change its rights or move it");
   return file;
 }

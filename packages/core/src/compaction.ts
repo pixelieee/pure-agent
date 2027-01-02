@@ -12,7 +12,8 @@ import {
   type TextBlock,
   type Usage,
 } from "@pure-agent/ai";
-import type { LogEvent } from "./types.js";
+import { startOf } from "./cut.js";
+import type { LogEvent, UsageOrigin } from "./types.js";
 
 /** How an agent compacts. Overflow recovery runs whenever compaction is not `false`. */
 export interface CompactionOptions {
@@ -51,30 +52,33 @@ export type CompactionTrigger = "manual" | "auto" | "overflow";
 
 /**
  * A compaction, as logged. A successful one starts an epoch: fold() builds the conversation from `content` and the
- * events from `firstKept` on, and the system prompt lists `skills`. The events before stay in the log.
+ * events from `firstKept` on, and the system prompt lists `skills`. The events before stay in the log. Its origin is that
+ * of the last answer to a summary request.
  */
-export type CompactionRecord =
-  | {
-      type: "compaction";
-      trigger: CompactionTrigger;
-      ok: true;
-      /** Log index of the first event kept verbatim (a `user` or `model_response` event). */
-      firstKept: number;
-      /** The epoch's opening user content: the summary, the quoted user messages, skill bodies. */
-      content: TextBlock[];
-      /** The skills listing of this epoch's system prompt. */
-      skills: string;
-      /** Estimated request tokens before and after. */
-      tokensBefore: number;
-      tokensAfter: number;
-      /** Tokens the summary requests used. */
-      usage: Usage;
-      /** The user's focus for a manual compaction. */
-      instructions?: string;
-      /** Set when the first summary request failed and the text-only fallback wrote the summary. */
-      fallback?: true;
-    }
-  | { type: "compaction"; trigger: CompactionTrigger; ok: false; error: string; tokensBefore: number; usage?: Usage };
+export type CompactionRecord = UsageOrigin &
+  (
+    | {
+        type: "compaction";
+        trigger: CompactionTrigger;
+        ok: true;
+        /** Log index of the first event kept verbatim (a `user` or `model_response` event). */
+        firstKept: number;
+        /** The epoch's opening user content: the summary, the quoted user messages, skill bodies. */
+        content: TextBlock[];
+        /** The skills listing of this epoch's system prompt. */
+        skills: string;
+        /** Estimated request tokens before and after. */
+        tokensBefore: number;
+        tokensAfter: number;
+        /** Tokens the summary requests used. */
+        usage: Usage;
+        /** The user's focus for a manual compaction. */
+        instructions?: string;
+        /** Set when the first summary request failed and the text-only fallback wrote the summary. */
+        fallback?: true;
+      }
+    | { type: "compaction"; trigger: CompactionTrigger; ok: false; error: string; tokensBefore: number; usage?: Usage }
+  );
 
 export const COMPACTION_LIMITS = {
   /** Estimated tokens a summary may have. */
@@ -112,6 +116,8 @@ export function eventTokens(ev: LogEvent): number {
       return 4 + estimateTokens(blocksOf(ev.content));
     case "model_response":
       return 4 + estimateTokens(ev.message.content as ContentBlock[]);
+    case "partial_response":
+      return 4 + estimateTokens(ev.text);
     case "tool_result":
       return typeof ev.output === "string" ? estimateTokens(ev.output) : estimateTokens(ev.output);
     case "notice":
@@ -167,7 +173,7 @@ function fit(text: string, tokens: number): string {
     if (estimateTokens(text.slice(0, mid)) <= tokens) lo = mid;
     else hi = mid - 1;
   }
-  return text.slice(0, lo);
+  return startOf(text, lo);
 }
 
 const escapeTag = (s: string, tag: string) => s.replaceAll(`</${tag}>`, `<\\/${tag}>`);
@@ -280,7 +286,7 @@ export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: st
   const hook = opts.hook?.trim();
   if (hook) {
     const max = COMPACTION_LIMITS.hookInstructions;
-    const text = hook.length <= max ? hook : `${hook.slice(0, max)}\n[hook instructions cut at ${max.toLocaleString("en-US")} characters]`;
+    const text = hook.length <= max ? hook : `${startOf(hook, max)}\n[hook instructions cut at ${max.toLocaleString("en-US")} characters]`;
     parts.push(`More instructions, from the user's PreCompact hooks:\n${text}`);
   }
   return parts.join("\n\n");
@@ -290,7 +296,7 @@ export function summaryPrompt(opts: { update: boolean; focus?: string; hook?: st
 export const FALLBACK_SYSTEM =
   "You summarize a conversation between a user and a coding agent. The conversation is given as text, with long tool outputs clipped. Follow the instructions after it.";
 
-const clip = (s: string, max = COMPACTION_LIMITS.clip) => (s.length <= max ? s : `${s.slice(0, max)} [... ${s.length - max} more characters]`);
+const clip = (s: string, max = COMPACTION_LIMITS.clip) => (s.length <= max ? s : `${startOf(s, max)} [... ${s.length - max} more characters]`);
 
 /**
  * The fallback summarizer's input: the conversation from `from` to `cut` as text, the earlier summary first.
@@ -314,6 +320,9 @@ export function transcript(log: readonly LogEvent[], from: number, cut: number, 
           if (b.type === "text" && b.text.trim()) line(`Assistant: ${b.text}`);
           if (b.type === "tool_use") line(`Assistant called ${b.name}: ${clip(JSON.stringify(b.input ?? {}), 500)}`);
         }
+        break;
+      case "partial_response":
+        line(`Assistant: ${e.text}`);
         break;
       case "tool_result":
         line(`Result of ${e.name}${e.isError ? " (error)" : ""}: ${clip(typeof e.output === "string" ? e.output : textOf(e.output))}`);

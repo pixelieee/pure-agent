@@ -90,20 +90,25 @@ describe("notices", () => {
     assert.ok(isNotice(noticeBlock("x", "hooks")));
     assert.ok(!isNotice(text("<notice> but not one")));
     const thinking = { type: "thinking", thinking: "plan", signature: "pure:chat" };
-    const out = toChatMessages({
-      system: "s",
-      tools: [],
-      messages: [
-        { role: "user", content: "go" },
-        { role: "assistant", content: [thinking, toolUse("call_1_0", "look", {})] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1_0", content: "seen" }, noticeBlock("n")] },
-        { role: "assistant", content: [thinking, text("ok")] },
-      ],
-    });
-    // Both assistant turns belong to the turn "go" started, so both send their reasoning back.
+    const out = toChatMessages(
+      {
+        system: "s",
+        tools: [],
+        messages: [
+          { role: "user", content: "before" },
+          { role: "assistant", content: [thinking, text("yes")] },
+          { role: "user", content: "go" },
+          { role: "assistant", content: [thinking, toolUse("call_1_0", "look", {})] },
+          { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1_0", content: "seen" }, noticeBlock("n")] },
+          { role: "assistant", content: [thinking, text("ok")] },
+        ],
+      },
+      { thinking: "turn" },
+    );
+    // The last two assistant turns belong to the turn "go" started, so both send their reasoning back.
     assert.deepEqual(
       out.filter((m) => m.role === "assistant").map((m) => m.reasoning_content),
-      ["plan", "plan"],
+      [undefined, "plan", "plan"],
     );
   });
 });

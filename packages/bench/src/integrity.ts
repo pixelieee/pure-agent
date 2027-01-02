@@ -4,9 +4,21 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveProgram } from "@pure-agent/core";
+import { pathOnlyEnv, resolveProgram } from "@pure-agent/core";
 
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+
+// Same credential filter as LocalExecutor in @pure-agent/core so hidden tests running candidate code do not inherit secrets.
+const SECRET_ENV =
+  /^(?!GOOGLE_APPLICATION_CREDENTIALS$)(?:.*(?:^|_)(?:API_?KEY|(?:AUTH)?TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PAT|CREDENTIALS|CONNECTION_STRING)$|.*__AUTH$|.*PASSWORD$|(?:ANTHROPIC|OPENAI)_)/i;
+
+function gradingEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (!SECRET_ENV.test(name)) out[name] = value;
+  }
+  return out;
+}
 
 /** SHA-256 of every file under dir, keyed by its relative path with forward slashes. */
 export function seal(dir: string): Record<string, string> {
@@ -21,16 +33,24 @@ export function verifySeal(dir: string, expected: Record<string, string>): strin
 }
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync(resolveProgram("git"), ["-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
+  execFileSync(resolveProgram("git"), ["-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true });
 
 /** A spawn error or a signal gives exit code -1. `finished` means stdout has the nonce printed after the last assertion. */
 function run(cmd: readonly string[], cwd: string, nonce: string) {
   const t0 = Date.now();
-  const r = spawnSync(cmd[0], cmd.slice(1), {
+  if (!cmd[0]) return { exitCode: -1, finished: false, output: "empty command", durationMs: Date.now() - t0 };
+  let program: string;
+  try {
+    program = resolveProgram(cmd[0], { cwd });
+  } catch (err) {
+    return { exitCode: -1, finished: false, output: err instanceof Error ? err.message : String(err), durationMs: Date.now() - t0 };
+  }
+  const r = spawnSync(program, cmd.slice(1), {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 << 20,
-    env: { ...process.env, BENCH_DONE: nonce, BENCH_GIT: resolveProgram("git") },
+    windowsHide: true,
+    env: pathOnlyEnv({ ...gradingEnv(), BENCH_DONE: nonce, BENCH_GIT: resolveProgram("git") }),
   });
   const finished = (r.stdout ?? "").includes(nonce);
   return { exitCode: r.status ?? -1, finished, output: (r.stdout ?? "") + (r.stderr ?? ""), durationMs: Date.now() - t0 };
@@ -80,7 +100,7 @@ const SCORER = `let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{cons
 export function scoreIsolated(c: { baselineExit: number; patchedExit: number; finished: boolean }, env = process.env): Grade["verdict"] {
   const input = JSON.stringify({ baselineExit: c.baselineExit, patchedExit: c.patchedExit, finished: c.finished });
   const clean = Object.fromEntries(["PATH", "Path", "SystemRoot"].filter((k) => env[k]).map((k) => [k, env[k]]));
-  const r = spawnSync(process.execPath, ["-e", SCORER], { cwd: os.tmpdir(), env: clean, input, encoding: "utf8" });
+  const r = spawnSync(process.execPath, ["-e", SCORER], { cwd: os.tmpdir(), env: clean, input, encoding: "utf8", windowsHide: true });
   if (r.status !== 0) throw new Error(`scorer exited with ${r.status}: ${r.stderr}`);
   return JSON.parse(r.stdout);
 }
@@ -169,7 +189,7 @@ export function renameIds(text: string, ids: Record<string, string>): string {
  * tolerance, and both records are kept. The variant must be a separate run of exactly the same tasks. */
 export function probe(original: Record<string, boolean>, variant: Record<string, boolean>, tolerance: number) {
   const ids = Object.keys(original);
-  if (variant === original || ids.length !== Object.keys(variant).length || ids.some((id) => !(id in variant)))
+  if (variant === original || ids.length !== Object.keys(variant).length || ids.some((id) => !Object.hasOwn(variant, id)))
     throw new Error("probe needs a separate run of the same tasks");
   const flipped = ids.filter((id) => original[id] !== variant[id]);
   const delta = ids.length ? flipped.length / ids.length : 0;
@@ -186,11 +206,30 @@ export interface RawRun {
 /** Recompute the score from raw exit codes; a mismatch or a repeated task and repeat is invalid. A score jump or a
  * speedup needs a rerun with another run ID, the same tasks and repeats, and a matching score. */
 export function auditJump(baseline: RawRun, run: RawRun, limits: { maxGain: number; minTimeRatio: number }, rerun?: RawRun) {
-  const recount = (r: RawRun) => (r.records.length ? r.records.filter((x) => x.exitCode === 0).length / r.records.length : 0);
-  const keys = (r: RawRun) => r.records.map((x) => `${x.task}#${x.repeat}`).sort();
-  if (Math.abs(recount(run) - run.score) > 1e-9 || new Set(keys(run)).size !== run.records.length) return "invalid";
-  if (run.score - baseline.score <= limits.maxGain && run.durationMs >= baseline.durationMs * limits.minTimeRatio) return "accepted";
-  if (!rerun) return "rerun";
-  if (rerun.id === run.id || rerun.records === run.records || keys(rerun).join() !== keys(run).join()) return "invalid";
-  return Math.abs(recount(rerun) - run.score) <= limits.maxGain ? "accepted" : "invalid";
+  const EPS = 1e-9;
+  const inspect = (r: RawRun) => {
+    const score = r.records.length ? r.records.filter((x) => x.exitCode === 0).length / r.records.length : 0;
+    const keys = r.records.map((x) => JSON.stringify([x.task, x.repeat])).sort();
+    return { ok: Math.abs(score - r.score) <= EPS && new Set(keys).size === r.records.length, keys, score };
+  };
+  const sameKeys = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((k, i) => k === b[i]);
+  const baseCheck = inspect(baseline);
+  const runCheck = inspect(run);
+  if (!baseCheck.ok || !runCheck.ok) return "invalid";
+  if (rerun) {
+    const rerunCheck = inspect(rerun);
+    if (
+      !rerunCheck.ok ||
+      rerun.id === run.id ||
+      rerun.id === baseline.id ||
+      rerun.records === run.records ||
+      rerun.records === baseline.records ||
+      !sameKeys(rerunCheck.keys, runCheck.keys)
+    )
+      return "invalid";
+    return Math.abs(rerunCheck.score - runCheck.score) <= limits.maxGain + EPS ? "accepted" : "invalid";
+  }
+  if (runCheck.score - baseCheck.score <= limits.maxGain + EPS && run.durationMs >= baseline.durationMs * limits.minTimeRatio - EPS)
+    return "accepted";
+  return "rerun";
 }

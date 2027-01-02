@@ -1,6 +1,8 @@
+import { startOf } from "../cut.js";
 import { ToolError, type Tool } from "../types.js";
 import { splitLines } from "./files.js";
-import { closingNote, count, describeSkips, IGNORED_DIRS, matchesGlob, noSkips, relPath, walk } from "./util.js";
+import { globMatcher } from "./glob-match.js";
+import { closingNote, count, describeSkips, IGNORED_DIRS, noSkips, relPath, walk } from "./util.js";
 
 /** `p`'s value, or undefined as soon as `signal` aborts (the read itself is left to finish). */
 function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
@@ -30,12 +32,13 @@ export const glob: Tool<{ pattern: string }> = {
   permission: "read",
   inputSchema: { type: "object", properties: { pattern: { type: "string" } }, required: ["pattern"] },
   async run({ pattern }, { exec, signal }) {
+    const matches = globMatcher(pattern, exec.platform === "win32");
     const out: string[] = [];
     const skips = noSkips();
     let more = false;
     for await (const file of walk(exec, exec.cwd, signal, skips)) {
       const r = relPath(exec, file);
-      if (!matchesGlob(r, pattern, exec.platform === "win32")) continue;
+      if (!matches(r)) continue;
       // One past the limit, so "stopped" is said only when there is more.
       if (out.length >= GLOB_MAX) {
         more = true;
@@ -73,6 +76,7 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     } catch (err) {
       throw new ToolError(`Invalid regex: ${(err as Error).message}`);
     }
+    const wanted = g ? globMatcher(g, exec.platform === "win32") : () => true;
     const root = await exec.resolve(p);
     const skips = noSkips();
     const isDir = await exec.list(root).then(
@@ -89,7 +93,7 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     let more = false;
     outer: for await (const file of files) {
       const r = relPath(exec, file);
-      if (g && !matchesGlob(r, g, exec.platform === "win32")) continue;
+      if (!wanted(r)) continue;
       let text: string | undefined;
       try {
         // Lossy is fine here: grep only reads, and ASCII matches in a Latin-1 file still count.
@@ -121,7 +125,7 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
         let line = lines[i];
         if (line.length > LINE_MAX) {
           cutLines++;
-          line = `${line.slice(0, LINE_MAX)}…`;
+          line = `${startOf(line, LINE_MAX)}…`;
         }
         out.push(`${r}:${i + 1}: ${line}`);
       }

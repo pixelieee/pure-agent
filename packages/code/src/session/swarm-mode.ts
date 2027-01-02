@@ -4,10 +4,32 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { LogEvent, Tool } from "@pure-agent/core";
-import { SWARM_NOTICE, SWARM_OFF, SWARM_ON, type Swarm } from "./swarm.js";
+import type { Swarm } from "./swarm.js";
+import { SWARM_NOTICE, SWARM_OFF, SWARM_OFF_BEGINS, SWARM_ON } from "./swarm-words.js";
+import { type PastWorkers, startedWorkers } from "./swarm-earlier.js";
+import { notCopied, WORKER_NAME, WorkerFiles } from "./swarm-files.js";
 
-/** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. */
-export type MakeSwarm = (dir: string) => { swarm: Swarm; tools: Tool[] };
+/** Makes a swarm, its workers' logs in `dir`, and the tools the lead gets for it. `past`: the workers it has already. */
+export type MakeSwarm = (dir: string, past: PastWorkers) => { swarm: Swarm; tools: Tool[] };
+
+/** Where a conversation keeps its swarm's workers. */
+export interface SwarmFolder {
+  dir: string;
+  /** It is in the store: what is in it is this conversation's. A `--session` file, and what lies beside it, is the user's. */
+  own: boolean;
+}
+
+/** The folder for the workers of a conversation; undefined when it is not saved. */
+export function swarmFolder({ file, id, store }: { file?: string; id: string | null; store: { dir: string } }): SwarmFolder | undefined {
+  if (file) return { dir: `${path.resolve(file)}.swarm`, own: false };
+  return id ? { dir: path.join(store.dir, `${id}.swarm`), own: true } : undefined;
+}
+
+/** The workers that the conversation `log` has in its folder. */
+export const pastWorkers = (log: readonly LogEvent[], folder?: SwarmFolder): PastWorkers => ({
+  started: startedWorkers(log),
+  others: folder?.own ?? false,
+});
 
 /** Swarm mode of one conversation after the other. */
 export class SwarmMode {
@@ -28,12 +50,29 @@ export class SwarmMode {
     this.warn = warn;
   }
 
-  /** Turn it on; `dir` keeps the workers' logs, else a temporary folder does. */
-  start(dir?: string): { swarm: Swarm; tools: Tool[] } {
-    const made = this.make(dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`)));
+  /** Turn it on for the conversation `log`; `folder` keeps the workers' logs, else a temporary one does. */
+  start(log: readonly LogEvent[], folder?: SwarmFolder): { swarm: Swarm; tools: Tool[] } {
+    const dir = folder?.dir ?? (this.temp = path.join(os.tmpdir(), `pure-swarm-${randomBytes(8).toString("hex")}`));
+    const made = this.make(dir, pastWorkers(log, folder));
     this.swarm = made.swarm;
     this.news = true;
     return made;
+  }
+
+  /**
+   * The conversation `log` goes on in the folder `to`: its workers' files are copied there. Those in `from` stay for the
+   * conversation that another pure goes on with.
+   */
+  move(log: readonly LogEvent[], from: SwarmFolder, to: SwarmFolder): void {
+    const [old, files] = [new WorkerFiles(from.dir), new WorkerFiles(to.dir)];
+    // Without a swarm, those in the log: the others in the folder may be the other pure's.
+    for (const name of this.swarm?.list().map((w) => w.name) ?? startedWorkers(log))
+      try {
+        if (WORKER_NAME.test(name)) files.copy(this.swarm?.filesOf(name) ?? old, name);
+      } catch (err) {
+        this.warn(notCopied(name, err));
+      }
+    this.swarm?.moveTo(files);
   }
 
   /** What the model must be told before its next task, if anything: that it is on, or off after it believed it on. */
@@ -42,7 +81,9 @@ export class SwarmMode {
     this.news = false;
     if (!tell) return undefined;
     this.said = this.swarm !== undefined;
-    return this.said ? SWARM_NOTICE : SWARM_OFF;
+    if (!this.swarm) return SWARM_OFF;
+    const earlier = this.swarm.earlier(log);
+    return earlier ? `${SWARM_NOTICE}\n\n${earlier}` : SWARM_NOTICE;
   }
 
   /** Stop the workers and remove a temporary folder; one that can't be removed stays. Then off() or leave(). */
@@ -77,6 +118,7 @@ export class SwarmMode {
 /** Whether the model of a saved conversation still believes in a swarm: it had one, and nothing has said it is off. */
 function had(log: readonly LogEvent[]): boolean {
   let on = false;
-  for (const e of log) if (e.type === "notice" && e.source === "swarm") on = e.content.startsWith(SWARM_ON) || (on && e.content !== SWARM_OFF);
+  for (const e of log)
+    if (e.type === "notice" && e.source === "swarm") on = e.content.startsWith(SWARM_ON) || (on && !e.content.startsWith(SWARM_OFF_BEGINS));
   return on;
 }

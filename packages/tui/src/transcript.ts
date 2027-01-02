@@ -16,6 +16,8 @@ import {
   type Look,
   type TextRenderer,
   type ToolCardData,
+  safe,
+  wordWrap,
 } from "./blocks.js";
 import { Reveal } from "./motion.js";
 import { stringWidth } from "./width.js";
@@ -292,6 +294,10 @@ export class Transcript {
           this.commitCard(c);
         });
         return;
+      case "partial_response":
+        this.endThinking(time);
+        this.flushText();
+        return;
       case "model_response": {
         this.endThinking(time);
         this.flushText();
@@ -420,9 +426,13 @@ export class Transcript {
     this.commit(["", `  ${t.fg("rule", g.horizontal.repeat(4))} ${t.fg("muted", label)} ${t.fg("rule", g.horizontal.repeat(rest))}`]);
   }
 
+  /** A line of pure's own. Text from elsewhere in it, such as a hook's, is made safe, and its further lines stand under the first. */
   private note(text: string, tone: "muted" | "warning" = "muted"): void {
     const { theme: t, glyphs: g } = this.o.look;
-    this.commit([`  ${t.fg("muted", g.result)}  ${t.fg(tone, text)}`]);
+    const rows = safe(text.trim())
+      .split("\n")
+      .flatMap((l) => wordWrap(l, Math.max(20, this.o.width() - 6)));
+    this.commit(rows.map((row, i) => `  ${i ? " ".repeat(stringWidth(g.result)) : t.fg("muted", g.result)}  ${t.fg(tone, row)}`));
   }
 
   /** Full view: put the finished lines of thinking in the transcript, under one `∴ Thinking` heading. */

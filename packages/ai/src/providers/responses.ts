@@ -1,11 +1,25 @@
 // The OpenAI Responses API over fetch, stateless (store: false): every turn sends the whole conversation,
 // with the model's encrypted reasoning passed back so it keeps its train of thought across tool calls.
-import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
+import type { ModelInfo, ModelRequest, Provider, Recording, SampleContext } from "../provider.js";
 import { EFFORT_LEVELS, fitEffort, type Effort, type ImageBlock, type ModelMessage } from "../types.js";
 import { contextWindowOf, effortsOf, familyOf, reasoningModel } from "../models/index.js";
-import { imageLead, ownThinking, resultImages, resultTextWithImages, toMessage, type Draft } from "./common.js";
+import { wellFormed } from "../well-formed.js";
+import {
+  comingCall,
+  imageLead,
+  ownState,
+  resultImages,
+  resultTextWithImages,
+  toMessage,
+  writing,
+  written,
+  type ComingCall,
+  type Draft,
+} from "./common.js";
 import { ProviderError } from "./errors.js";
-import { endpointError, events, forList, json, promptCacheKey, send, warm, type HttpOptions } from "./http.js";
+import { events, json, promptCacheKey, send, streamError, warm, type HttpOptions } from "./http.js";
+import { modelList } from "./model-list.js";
+import { transcribe } from "./transcribe.js";
 
 export interface ResponsesProviderOptions extends Omit<HttpOptions, "provider" | "baseURL"> {
   /** Default "openai". */
@@ -44,9 +58,10 @@ export function toResponsesInput(req: ModelRequest, reasoning = true): unknown[]
     }
     for (const b of m.content) {
       if (b.type === "text" && b.text) out.push({ role: "assistant", content: b.text });
-      else if (b.type === "tool_use") out.push({ type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input ?? {}) });
+      else if (b.type === "tool_use")
+        out.push({ type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(wellFormed(b.input ?? {})) });
       else if (b.type === "thinking") {
-        const state = ownThinking(b, PROTOCOL);
+        const state = ownState(b, PROTOCOL);
         if (!state || !reasoning) continue; // another API's thinking, none to send back, or a model that doesn't reason
         const summary = b.thinking ? [{ type: "summary_text", text: b.thinking }] : [];
         for (const enc of JSON.parse(state) as string[]) out.push({ type: "reasoning", summary, encrypted_content: enc });
@@ -77,12 +92,12 @@ interface Event {
   message?: string;
   code?: string;
   /** Some hosts put the message and code of an `error` event in here, as in the body of an HTTP error. */
-  error?: string | { message?: string; code?: string } | null;
+  error?: string | { message?: string; code?: string; type?: string } | null;
   response?: {
     id?: string;
     model?: string;
     status?: string;
-    error?: { message?: string; code?: string } | null;
+    error?: { message?: string; code?: string; type?: string } | null;
     incomplete_details?: { reason?: string } | null;
     usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } };
   };
@@ -162,7 +177,9 @@ export class ResponsesProvider implements Provider {
       res = await send(this.http, "/responses", { body: this.body(req) }, ctx);
     }
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
-    const calls = new Map<number, Draft["calls"][number]>();
+    const calls = new Map<number, ComingCall>();
+    /** The call that has just ended; told of when another item begins. */
+    let ended: ComingCall | undefined;
     const reasoning: string[] = [];
     // Only response.completed or response.incomplete says the response is over; [DONE] alone does not.
     let finished = false;
@@ -187,18 +204,32 @@ export class ResponsesProvider implements Provider {
           if (req.showThinking) ctx.emit({ type: "thinking", delta: "\n\n" });
           break;
         case "response.output_item.added":
+          for (const w of written(ended)) ctx.emit(w);
+          ended = undefined;
           if (e.item?.type === "message" && d.text) d.text += "\n\n";
-          if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: "" });
+          if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, comingCall(calls.size, e.item.name));
           // The model started reasoning. Its summary may follow, or never come (short reasoning often has none):
           // an empty delta tells the UI it is thinking, not still waiting.
           if (e.item?.type === "reasoning" && req.showThinking) ctx.emit({ type: "thinking", delta: "" });
           break;
-        case "response.function_call_arguments.delta":
-          if (calls.has(e.output_index!)) calls.get(e.output_index!)!.args += e.delta ?? "";
+        case "response.function_call_arguments.delta": {
+          const call = calls.get(e.output_index!);
+          if (!call) break;
+          for (const w of writing(call, e.delta)) ctx.emit(w);
           break;
+        }
         case "response.output_item.done":
-          if (e.item?.type === "function_call") calls.set(e.output_index ?? calls.size, { name: e.item.name ?? "", args: e.item.arguments ?? "" });
-          else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
+          if (e.item?.type === "function_call") {
+            const at = e.output_index ?? calls.size;
+            const call = calls.get(at) ?? comingCall(calls.size);
+            call.name = e.item.name ?? "";
+            const whole = e.item.arguments ?? "";
+            // Some hosts send the arguments only here, or their end: what was not told of yet is told of now.
+            if (whole.startsWith(call.args)) for (const w of writing(call, whole.slice(call.args.length))) ctx.emit(w);
+            call.args = whole;
+            calls.set(at, call);
+            ended = call;
+          } else if (e.item?.type === "reasoning" && e.item.encrypted_content) reasoning.push(e.item.encrypted_content);
           break;
         case "response.completed":
         case "response.incomplete": {
@@ -216,8 +247,9 @@ export class ResponsesProvider implements Provider {
         case "response.failed":
         case "error": {
           const nested = typeof e.error === "string" ? { message: e.error, code: e.code } : e.error;
-          const err = e.response?.error ?? (nested?.message ? nested : e);
-          throw endpointError(this.http, err.message ?? "the response failed", { code: err.code });
+          // The `type` of the event itself is only "error".
+          const err = e.response?.error ?? (nested?.message ? nested : { message: e.message, code: e.code });
+          throw streamError(this.http, res, { ...err, message: err.message ?? "the response failed" });
         }
       }
     }
@@ -231,10 +263,13 @@ export class ResponsesProvider implements Provider {
     return warm(this.http);
   }
 
+  transcribe(recording: Recording, signal: AbortSignal): Promise<string> {
+    return transcribe(this.http, recording, signal);
+  }
+
   /** Models from /models, newest first. Only the built-in OpenAI provider filters for text models. */
   async listModels(signal: AbortSignal = new AbortController().signal): Promise<ModelInfo[]> {
-    const res = await send(forList(this.http), "/models", { method: "GET" }, { signal, emit: () => {} });
-    const body = json<{ data?: { id: string; created?: number }[] }>(this.http, await res.text(), "model list");
+    const body = await modelList<{ data?: { id: string; created?: number }[] }>(this.http, signal);
     const other = /audio|realtime|transcribe|tts|image|embedding|moderation|whisper|dall-e|davinci|babbage|search|sora|healthcare|live/;
     const openai = this.name === "openai";
     return (body.data ?? [])

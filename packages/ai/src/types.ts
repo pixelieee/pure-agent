@@ -46,11 +46,17 @@ export interface RedactedThinkingBlock {
   data: string;
 }
 
+/**
+ * A tool call. `signature` is what a non-Anthropic API wants back with the call (Gemini's thought signature), kept as in
+ * `ThinkingBlock`: `pure:<protocol>:<opaque state>`. Only that protocol sends it back, and Chat Completions only to the
+ * host that gave it.
+ */
 export interface ToolUseBlock {
   type: "tool_use";
   id: string;
   name: string;
   input: unknown;
+  signature?: string;
 }
 
 export interface ToolResultBlock {
@@ -146,4 +152,18 @@ export interface ToolDefinition {
 }
 
 /** What a provider streams while it samples a turn. */
-export type ModelEvent = { type: "text"; delta: string } | { type: "thinking"; delta: string } | { type: "retry"; reason: string };
+export type ModelEvent =
+  | { type: "text"; delta: string }
+  | { type: "thinking"; delta: string }
+  /**
+   * A tool call is written whole and the reply goes on after it: for display, so nobody waits for a long call that follows. The
+   * call itself comes with the message, and only that one is run: a reply that breaks off is sampled again. `index` counts the
+   * calls of the reply from 0, in the order in which they begin.
+   */
+  | { type: "call_written"; index: number; name: string; input: unknown }
+  /**
+   * A piece of the arguments of a tool call, as they come: JSON that is not whole. For display, as a long call takes minutes. The
+   * pieces with one `index` (as in `call_written`) make up the arguments, from the first on.
+   */
+  | { type: "call_writing"; index: number; name: string; delta: string }
+  | { type: "retry"; reason: string };

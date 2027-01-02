@@ -1,5 +1,5 @@
 // session/naming.ts: what the model is asked for a conversation's name, and what becomes of its answer, with a fake provider and
-// a temp store. `name` over `pure --rpc` is in rpc-requests.test.mjs.
+// a temp store. `name` over `pure --rpc` is in rpc-sessions.test.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, test } from "node:test";

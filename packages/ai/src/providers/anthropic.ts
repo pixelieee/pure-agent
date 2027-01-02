@@ -1,11 +1,13 @@
 // Anthropic Messages, through the official SDK. The log format is this API's own, so nothing is converted.
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelInfo, ModelRequest, Provider, SampleContext } from "../provider.js";
-import { overflowOf } from "./errors.js";
+import { overflowOf, ProviderError } from "./errors.js";
 import { fitEffort, type ContentBlock, type Message, type ModelMessage } from "../types.js";
 import { ANTHROPIC_EFFORTS } from "../models/anthropic.js";
-import { isForeign } from "./common.js";
-import { redactValue } from "./redact.js";
+import { wellFormed } from "../well-formed.js";
+import { comingCall, isForeign, writing, written, type ComingCall } from "./common.js";
+import { HEADER_MARK, headerSecrets, inTurn, keyRemover, redactValue, type Clean } from "./redact.js";
+import { type AddressRemover, addressRemover } from "./redact-address.js";
 
 export interface AnthropicProviderOptions {
   /** Default: `new Anthropic()`, which reads ANTHROPIC_API_KEY and friends. */
@@ -15,18 +17,27 @@ export interface AnthropicProviderOptions {
    * output_config (effort), cache_control, betas, fallbacks and eager_input_streaming. Default false.
    */
   compat?: boolean;
+  /** Put `[address]` for the client's base URL in errors, for an endpoint that may be private. Default false. */
+  hideAddress?: boolean;
+  /** The provider's name, in errors, model lists and saved logs. Default: "anthropic". */
+  name?: string;
 }
 
 /**
- * The history without thinking that another provider wrote (its signature would be rejected). Returned as is
- * when there is none, so an Anthropic-only conversation is sent unchanged.
+ * The history without what only another API understands: thinking that it wrote (its signature would be rejected), and the
+ * state that it put on a call. Returned as is when there is none, so an Anthropic-only conversation is sent unchanged.
  */
-function withoutForeignThinking(messages: Message[]): Message[] {
+function withoutForeignState(messages: Message[]): Message[] {
   const foreign = (m: Message) => Array.isArray(m.content) && m.content.some(isForeign);
   if (!messages.some(foreign)) return messages;
   return messages.map((m) => {
     if (!foreign(m)) return m;
-    const content = (m.content as ContentBlock[]).filter((b) => !isForeign(b));
+    const content = (m.content as ContentBlock[]).flatMap((b): ContentBlock[] => {
+      if (!isForeign(b)) return [b];
+      if (b.type === "thinking") return [];
+      const { signature: _, ...call } = b;
+      return [call];
+    });
     return { ...m, content: content.length ? content : [{ type: "text" as const, text: "(no output)" }] } as Message;
   });
 }
@@ -55,13 +66,25 @@ function isStreamTimeout(err: unknown): boolean {
 }
 
 export class AnthropicProvider implements Provider {
-  readonly name = "anthropic";
+  readonly name: string;
   readonly client: Anthropic;
   readonly compat: boolean;
+  /** Takes the keys and header values that the endpoint was sent, and may quote in its error text, out of that. */
+  private readonly clean: Clean;
+  /** The same for its address, when that is to be hidden. */
+  private readonly withoutAddress: AddressRemover;
 
   constructor(options: AnthropicProviderOptions = {}) {
+    this.name = options.name ?? "anthropic";
     this.client = options.client ?? new Anthropic();
     this.compat = options.compat === true;
+    const { apiKey, authToken } = this.client;
+    this.clean = inTurn([
+      ...[apiKey, authToken].map((key) => keyRemover(key)),
+      // The SDK sends these beside the key.
+      ...headerSecrets(process.env.ANTHROPIC_CUSTOM_HEADERS).map((value) => keyRemover(value, HEADER_MARK)),
+    ]);
+    this.withoutAddress = options.hideAddress ? addressRemover(this.client.baseURL) : (text) => text;
     // The SDK prints stream data that it can't parse. A logger of the caller's own is theirs.
     if (this.client.logger === console) {
       const print =
@@ -74,12 +97,24 @@ export class AnthropicProvider implements Provider {
 
   async sample(req: ModelRequest, { signal, emit }: SampleContext): Promise<ModelMessage> {
     let started = false;
+    /** The calls that have begun, by the index of their block: a relay may send blocks that overlap. */
+    const calls = new Map<number, ComingCall>();
+    /** The one that ended last: told of when another block begins. */
+    let ended: ComingCall | undefined;
     let stream: ReturnType<Anthropic["beta"]["messages"]["stream"]> | undefined;
     try {
-      stream = this.client.beta.messages.stream(this.body(req), { signal });
+      stream = this.client.beta.messages.stream(wellFormed(this.body(req)), { signal });
       for await (const ev of stream) {
         started = true;
+        if (ev.type === "content_block_start") {
+          for (const e of written(ended)) emit(e);
+          ended = undefined;
+          if (ev.content_block.type === "tool_use") calls.set(ev.index, comingCall(calls.size, ev.content_block.name));
+        }
+        if (ev.type === "content_block_stop") ended = calls.get(ev.index) ?? ended;
         if (ev.type !== "content_block_delta") continue;
+        const call = calls.get(ev.index);
+        if (ev.delta.type === "input_json_delta" && call) for (const e of writing(call, ev.delta.partial_json)) emit(e);
         if (ev.delta.type === "text_delta") emit({ type: "text", delta: ev.delta.text });
         else if (ev.delta.type === "thinking_delta" && ev.delta.thinking) emit({ type: "thinking", delta: ev.delta.thinking });
       }
@@ -94,9 +129,9 @@ export class AnthropicProvider implements Provider {
       if (err instanceof Anthropic.APIError) {
         const type = apiErrorType(err);
         const overflow = overflowOf(this.name, err.status, err.message, type, { strict413: true });
-        if (overflow) throw this.redact(Object.assign(overflow, { cause: err }));
+        if (overflow) throw this.redact(Object.assign(overflow, { cause: err }), req.model);
       }
-      this.redact(err);
+      this.redact(err, req.model);
       // Failures before the stream connects (credentials, config, HTTP errors) are final.
       // Once connected (HTTP 200), a dropped connection, empty/truncated stream, parse error or
       // transient mid-stream SSE error (`overloaded_error` / `api_error`) retries the turn.
@@ -120,9 +155,9 @@ export class AnthropicProvider implements Provider {
     }
   }
 
-  /** The endpoint's error text may quote the key or token it was sent. Errors are changed in place. */
-  private redact(value: unknown): unknown {
-    return redactValue(value, [this.client.apiKey, this.client.authToken]);
+  /** The endpoint's error text may quote the key, token or header it was sent, and its address. Errors are changed in place. */
+  private redact(value: unknown, model?: string): unknown {
+    return redactValue(value, (text) => this.withoutAddress(this.clean(text), model));
   }
 
   /** The request body. Field order is kept stable: it is part of the prompt-cache prefix. */
@@ -134,7 +169,7 @@ export class AnthropicProvider implements Provider {
       max_tokens: req.maxTokens,
       system: req.system,
       // Our message types have the Messages API's JSON shape: sent as they are.
-      messages: withoutForeignThinking(req.messages) as unknown as Anthropic.Beta.BetaMessageParam[],
+      messages: withoutForeignState(req.messages) as unknown as Anthropic.Beta.BetaMessageParam[],
       ...(req.tools.length
         ? {
             tools: req.tools.map((t) => ({
@@ -169,7 +204,10 @@ export class AnthropicProvider implements Provider {
 
   private async list(signal?: AbortSignal): Promise<ModelInfo[]> {
     const out: ModelInfo[] = [];
-    for await (const m of this.client.models.list({ limit: 100 }, { signal })) {
+    const { data: page, response } = await this.client.models.list({ limit: 100 }, { signal }).withResponse();
+    // The SDK takes a web page for an empty list.
+    if (!page.data.length && !response.headers.get("content-type")?.includes("json")) throw new ProviderError(this.name, "unexpected model list");
+    for await (const m of page) {
       if (m.lifecycle === "retired") continue;
       const effort = m.capabilities?.effort;
       out.push({

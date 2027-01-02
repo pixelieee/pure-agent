@@ -15,24 +15,28 @@ import {
   type CustomProvider,
   type Effort,
 } from "@pure-agent/ai";
-import { age } from "@pure-agent/tui";
+import { age, duration } from "@pure-agent/tui";
 import { runCommand, type CommandOutput } from "../../commands/index.js";
 import { approvals, COMPAT_NOTE, remember, switchModel } from "../../commands/shared.js";
 import { parseLine } from "../../commands/parse.js";
+import { workerStep } from "../../commands/swarm.js";
 import { configureKey } from "../../config/configure-provider.js";
 import { credentialsFile, KEY_VARS } from "../../config/credentials.js";
 import { tokens } from "../../config/providers.js";
 import { apiHost } from "../../config/endpoint.js";
 import { pureHome, tilde } from "../../config/paths.js";
 import { userConfigFile } from "../../config/settings.js";
+import { providerProblem } from "../../session/no-provider.js";
 import { applyProviderSetup, useProvider } from "../../session/setup-provider.js";
 import { type ModeContext, needsSetup } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
+import { summarizeInput } from "../render.js";
 import { c, safe } from "../../common/terminal-text.js";
-import { swarmTable } from "../swarm-table.js";
+import { swarmTable, waitsFor } from "../swarm-table.js";
 import { runTask } from "../task.js";
-import { Interactive, startScheme } from "./app.js";
+import { Interactive } from "./app.js";
+import { startScheme } from "./view-settings.js";
 import { type CardExtras, printBanner } from "./banner.js";
 import { packageVersion } from "../../version.js";
 
@@ -144,9 +148,9 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
   const { opt, env, session, compat, credentials } = ctx;
   const warn = (text: string) => ({ text, tone: "warn" as const });
   const useTui = !opt.plain && env.TERM !== "dumb";
-  // No usable provider and none asked for (with any other key or a saved provider of their own, it is not anthropic):
-  // the TUI starts with the setup.
-  const firstRun = useTui && needsSetup(ctx) && !opt.provider && !opt.model;
+  // No provider, or a chosen one that can't be used: the TUI starts with the setup, and says why.
+  const problem = providerProblem(session);
+  const firstRun = useTui && needsSetup(ctx) && (problem !== undefined || (!opt.provider && !opt.model));
   /** During the first-run setup nothing is chosen yet: name no model then. Checked as the card and status line are drawn. */
   const unset = () => firstRun && needsSetup(ctx);
   const folder = notAProject(session.agent.executor.cwd, env);
@@ -272,6 +276,7 @@ export function applySessionModel(ctx: Pick<ModeContext, "session">, spec: strin
 /** The interactive session on the TUI (see app.ts). */
 async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: number, rows: number) => string[], unset = () => false): Promise<never> {
   const { session, env, shell, opt, config, allowed } = ctx;
+  const problem = providerProblem(session);
   /** Output of the commands the first-run setup runs, printed as the plain prompt would. */
   const quiet: CommandOutput = { print: (...lines) => lines.forEach((l) => console.log(l)), note: () => {} };
   const ui = new Interactive(
@@ -362,15 +367,19 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       aside: (question, opts) => session.side.ask(question, opts),
       lastAside: () => session.side.last,
       startSwarm: () => void session.startSwarm(),
+      workerStep: (arg) => workerStep(arg, session.swarm?.list() ?? []) !== undefined,
       swarm: () => {
         const { swarm } = session;
         if (!swarm) return undefined;
-        const workers = swarm
-          .list()
-          .filter((x) => x.state === "working")
+        const all = swarm.list();
+        const workers = all
+          .filter((x) => x.state === "working" || x.state === "queued")
           .map((x) => {
+            if (x.state === "queued") return { name: x.name, doing: waitsFor(x, all) };
             const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
-            return { name: x.name, doing: `${safe(x.doing ?? "thinking")} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
+            const what = x.doing ? `${safe(x.doing)} ${summarizeInput(x.input, 40)}`.trim() : "thinking";
+            const time = duration(Date.now() - (x.since ?? x.began), false);
+            return { name: x.name, doing: `${what} · ${time} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
           });
         return { workers, waiting: swarm.awaited.length > 0 };
       },
@@ -385,6 +394,8 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       cwd: session.agent.executor.cwd,
       shell: session.agent.executor.shell,
       bash: ctx.approvals.bash,
+      onlyReads: ctx.approvals.onlyReads,
+      skills: () => session.skills,
       read: (file) => {
         try {
           const p = path.resolve(session.agent.executor.cwd, file);
@@ -405,25 +416,31 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
             : (config.mode ?? "ask"),
       yolo: opt.yolo,
       onMode: (m) => {
+        ctx.approvals.mode = m; // what else goes by the mode reads it there
         ctx.bypass.on = m === "yolo";
       },
       theme: config.theme,
       thinking: config.thinking,
       toolOutput: config.toolOutput,
+      enterWhileRunning: config.enterWhileRunning,
       scheme: config.scheme,
       header,
-      ...(firstRun ? { firstRun: { home: pureHome() } } : {}),
+      ...(firstRun ? { firstRun: { home: pureHome(), problem: problem && safe(problem), official: { anthropic: ctx.credentials !== null } } } : {}),
     },
   );
-  ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask);
+  ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask, opts?.from, opts?.asksInPlan);
   ctx.swarmNote = (text) => ui.inform([safe(text)]);
+  ctx.forgetTools = (prefix) => ui.forgetTools(prefix);
   ctx.askUser = () => "client";
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
   const toStderr = session.notify;
   session.notify = (text) => ui.notice(text);
-  void session.models();
+  session.inputRead = () => ui.inputRead();
+  // Not while the chosen provider can't be used: the others are not asked for anything before the user picks one.
+  if (!problem) void session.models();
   await ui.start();
   session.notify = toStderr;
+  ctx.swarmNote = (text) => toStderr(safe(text)); // a worker that stops now may give back what the user wrote to it
   // Quit in the middle of a task: it was interrupted, and is saved when it ends. Not for ever: a tool may ignore it.
   const ending = ctx.current?.result.catch(() => {});
   if (ending) await Promise.race([ending, new Promise((r) => setTimeout(r, 15_000))]);

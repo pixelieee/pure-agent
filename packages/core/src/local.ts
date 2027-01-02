@@ -1,106 +1,15 @@
 // LocalExecutor: tools act on this machine, confined to one directory.
-import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { StringDecoder } from "node:string_decoder";
-import { envVar, findProgram, findPrograms, isFile, resolveProgram } from "./programs.js";
+import { bashCommand } from "./bash-command.js";
+import { lockFile } from "./file-lock.js";
+import { machineShell, shellAt } from "./find-shell.js";
+import { resolveProgram } from "./programs.js";
+import { runCommand } from "./run-command.js";
 import { ToolError, type DirEntry, type ExecOptions, type ExecResult, type Executor } from "./types.js";
 
 const IS_WINDOWS = process.platform === "win32";
-
-/**
- * PIDs of `pid` and every process below it, from one `ps` snapshot (POSIX). Commands stay in the
- * terminal's process group, so Ctrl+C and a closed terminal still reach them; a timeout walks the
- * tree instead of signalling a group.
- */
-function treeOf(pid: number): number[] {
-  const children = new Map<number, number[]>();
-  for (const [p, pp] of parentPairs()) children.set(pp, [...(children.get(pp) ?? []), p]);
-  const out = [pid];
-  for (let i = 0; i < out.length; i++) out.push(...(children.get(out[i]!) ?? []));
-  return out;
-}
-
-/** [pid, ppid] for every process: from `ps`, or from /proc where `ps` isn't installed (slim images). */
-function parentPairs(): [number, number][] {
-  const program = findProgram("ps");
-  const ps = program && spawnSync(program, ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
-  if (ps && ps.status === 0 && ps.stdout) {
-    return ps.stdout
-      .split("\n")
-      .map((line) => line.trim().split(/\s+/).map(Number) as [number, number])
-      .filter(([p, pp]) => p > 0 && pp >= 0);
-  }
-  const pairs: [number, number][] = [];
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync("/proc").filter((e) => /^\d+$/.test(e));
-  } catch {
-    return pairs; // neither ps nor /proc: only the shell itself will be killed
-  }
-  for (const e of entries) {
-    try {
-      // /proc/<pid>/stat: "pid (comm) state ppid ...". comm may contain spaces and parentheses,
-      // so read the fields after the last ")".
-      const stat = fs.readFileSync(`/proc/${e}/stat`, "utf8");
-      const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-      if (Number.isInteger(ppid)) pairs.push([Number(e), ppid]);
-    } catch {
-      // exited while we were reading
-    }
-  }
-  return pairs;
-}
-
-/** Kill a live process and everything it started: taskkill /T on Windows, the ps tree elsewhere. */
-export function killTree(pid: number, fallback: () => void, sync = false): void {
-  if (IS_WINDOWS) {
-    const args = ["/pid", String(pid), "/T", "/F"];
-    const taskkill = findProgram("taskkill");
-    if (!taskkill) return fallback();
-    if (sync) {
-      spawnSync(taskkill, args, { stdio: "ignore", windowsHide: true });
-      return;
-    }
-    spawn(taskkill, args, { stdio: "ignore", windowsHide: true })
-      .on("error", fallback)
-      .on("exit", (code) => code !== 0 && fallback());
-    return;
-  }
-  const signal = (p: number, sig: NodeJS.Signals) => {
-    try {
-      process.kill(p, sig);
-    } catch {
-      // already gone
-    }
-  };
-  // Freeze the tree so nothing in it can start new processes, look again to catch anything
-  // started in the meantime, then kill everything found.
-  signal(pid, "SIGSTOP");
-  const first = treeOf(pid);
-  first.forEach((p) => signal(p, "SIGSTOP"));
-  const all = new Set([...first, ...treeOf(pid)]);
-  all.forEach((p) => signal(p, "SIGKILL"));
-  try {
-    process.kill(pid, 0);
-    fallback(); // the shell survived SIGKILL somehow
-  } catch {
-    // gone, as intended
-  }
-}
-
-/** Shells (and hook commands) still running. If the agent's process exits, they are killed with it. */
-export const running = new Set<number>();
-let cleanupInstalled = false;
-export function track(pid: number): void {
-  running.add(pid);
-  if (cleanupInstalled) return;
-  cleanupInstalled = true;
-  process.once("exit", () => {
-    for (const p of running) killTree(p, () => {}, true);
-  });
-}
 
 /**
  * Variables that look like credentials, matched case-insensitively (Windows names are):
@@ -133,52 +42,6 @@ export interface LocalExecutorOptions {
   shell?: string;
 }
 
-/** A shell exec() runs commands in: its executable, and its name as the model is told it. */
-export interface Shell {
-  path: string;
-  name: "bash" | "PowerShell";
-}
-
-// path.win32.basename splits on both / and \, so a Windows path names its program on any platform.
-const isPowerShell = (p: string) => /^(pwsh|powershell)(\.exe)?$/i.test(path.win32.basename(p));
-const shellAt = (p: string): Shell => ({ path: p, name: isPowerShell(p) ? "PowerShell" : "bash" });
-
-/**
- * The shell for this machine, found as pi finds it. POSIX: /bin/bash. Windows: Git for Windows' bash in
- * Program Files, then a bash.exe on PATH (MSYS2, Cygwin), then Windows PowerShell. The WSL launcher
- * (System32\bash.exe, or WindowsApps\bash.exe from the Microsoft Store) is skipped: it runs Linux, where the working
- * directory has another path.
- */
-export function findShell(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-  lookup?: (exe: string) => string | readonly string[] | undefined,
-  exists: (p: string) => boolean = isFile,
-): Shell {
-  if (platform !== "win32") return { path: "/bin/bash", name: "bash" };
-  const pf = envVar(env, "ProgramFiles");
-  const pf86 = envVar(env, "ProgramFiles(x86)");
-  const local = envVar(env, "LOCALAPPDATA");
-  const installed = [pf, pf86, local && path.win32.join(local, "Programs")]
-    .filter((d): d is string => !!d)
-    .map((d) => path.win32.join(d, "Git", "bin", "bash.exe"));
-  const rawWinRoot = envVar(env, "SystemRoot") ?? envVar(env, "windir");
-  const winRoot = rawWinRoot && path.win32.normalize(rawWinRoot).replace(/\\+$/, "").toLowerCase();
-  const wsl = (p: string) => {
-    const norm = path.win32.normalize(p).toLowerCase();
-    if (/\\(windows\\(system32|sysnative)|microsoft\\windowsapps)\\bash\.exe$/.test(norm)) return true;
-    return !!winRoot && (norm === `${winRoot}\\system32\\bash.exe` || norm === `${winRoot}\\sysnative\\bash.exe`);
-  };
-  const foundInstalled = installed.find((p) => exists(p));
-  if (foundInstalled) return { path: foundInstalled, name: "bash" };
-  const raw = lookup ? lookup("bash.exe") : findPrograms("bash.exe", { env, platform, exists });
-  const candidates = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const onEnvPath = candidates.find((p) => !!p && !wsl(p));
-  return onEnvPath ? { path: onEnvPath, name: "bash" } : { path: "powershell.exe", name: "PowerShell" };
-}
-
-let machineShell: Shell | undefined;
-
 function childEnv(pass: boolean | string[] = false): NodeJS.ProcessEnv | undefined {
   if (pass === true) return undefined; // spawn's default: process.env as it is
   const allowed = new Set((pass || []).map((n) => n.toUpperCase()));
@@ -207,6 +70,12 @@ function isOutside(root: string, target: string): boolean {
   return rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel);
 }
 
+/** A path as Git Bash prints it (`/c/work/a.txt`) in the form that Windows takes (`C:/work/a.txt`); undefined for any other. */
+function fromGitBash(p: string): string | undefined {
+  const [, drive, rest] = /^\/([a-z])(\/.*)?$/i.exec(p) ?? [];
+  return drive && `${drive.toUpperCase()}:${rest ?? "/"}`;
+}
+
 export class LocalExecutor implements Executor {
   readonly cwd: string;
   readonly platform = IS_WINDOWS ? ("win32" as const) : ("posix" as const);
@@ -224,7 +93,7 @@ export class LocalExecutor implements Executor {
   constructor(cwd: string = process.cwd(), options: LocalExecutorOptions = {}) {
     this.passSecrets = options.passSecrets ?? false;
     const explicit = options.shell?.trim();
-    const shell = explicit ? shellAt(explicit) : (machineShell ??= findShell());
+    const shell = explicit ? shellAt(explicit) : machineShell();
     this.shell = shell.name;
     this.shellPath = shell.path;
     // The native realpath, like fsp.realpath in resolve(): on Windows the JS one keeps 8.3 short
@@ -234,7 +103,12 @@ export class LocalExecutor implements Executor {
 
   async resolve(p: string): Promise<string> {
     const target = path.resolve(this.cwd, p);
-    if (isOutside(this.cwd, target)) throw new ToolError(`Path "${p}" is outside the working directory.`);
+    if (isOutside(this.cwd, target)) {
+      // Said, not done: whoever checked this path before, such as a hook, took it as Windows does.
+      const meant = IS_WINDOWS ? fromGitBash(p) : undefined;
+      const hint = meant && !isOutside(this.cwd, path.resolve(meant)) ? ` That is a Git Bash path: use "${meant}" here.` : "";
+      throw new ToolError(`Path "${p}" is outside the working directory.${hint}`);
+    }
     await this.checkLinks(target, p);
     return target;
   }
@@ -326,6 +200,10 @@ export class LocalExecutor implements Executor {
     }
   }
 
+  lock(p: string, signal?: AbortSignal): Promise<() => Promise<void>> {
+    return lockFile(p, signal);
+  }
+
   /**
    * A ToolError naming the dangling link on `abs` or its nearest existing ancestor, if there is one.
    * resolve() allows such a link when its target is inside, but mkdir can't create a directory
@@ -375,7 +253,6 @@ export class LocalExecutor implements Executor {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const args = this.shell === "PowerShell" ? ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT] : ["-c", command];
     if (opts.signal?.aborted) return Promise.resolve({ stdout: "", stderr: "", exitCode: null, killed: "interrupted" });
     const cwd = opts.cwd ?? this.cwd;
     let cmd: string;
@@ -384,86 +261,9 @@ export class LocalExecutor implements Executor {
     } catch (err) {
       return Promise.resolve({ stdout: "", stderr: `could not start the shell: ${(err as Error).message}`, exitCode: null });
     }
-    return new Promise((resolve) => {
-      const child = spawn(cmd, args, {
-        cwd,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        env: childEnv(this.passSecrets),
-      });
-      const pid = child.pid;
-      if (pid !== undefined) track(pid);
-      let stdout = "";
-      let stderr = "";
-      let killed: string | undefined;
-      let exited = false;
-      let done = false;
-      const timers: NodeJS.Timeout[] = [];
-      // Decode as a stream: a multi-byte character can be split across two chunks (#116).
-      const outText = new StringDecoder("utf8");
-      const errText = new StringDecoder("utf8");
-      const show = (text: string) => {
-        if (!text || done || !opts.onOutput) return;
-        try {
-          opts.onOutput(text);
-        } catch {
-          // Display only: a failing listener never fails the command.
-        }
-      };
-      child.stdout.on("data", (d: Buffer) => {
-        const text = outText.write(d);
-        stdout += text;
-        show(text);
-      });
-      child.stderr.on("data", (d: Buffer) => {
-        const text = errText.write(d);
-        stderr += text;
-        show(text);
-      });
-      const finish = (exitCode: number | null, error?: Error) => {
-        if (done) return;
-        done = true;
-        timers.forEach(clearTimeout);
-        opts.signal?.removeEventListener("abort", onAbort);
-        if (pid !== undefined) running.delete(pid);
-        // Stop reading: a background process the command left behind may still hold the pipes.
-        child.stdout.destroy();
-        child.stderr.destroy();
-        stdout += outText.end();
-        stderr += errText.end();
-        resolve({ stdout, stderr: error ? `${stderr}${error.message}` : stderr, exitCode, killed });
-      };
-      const kill = (why: string) => {
-        if (killed || done) return;
-        if (exited) {
-          // The shell has finished; something it left in the background still holds the pipes.
-          // Its PID may belong to another process by now, so don't kill by it. Give "close" a moment
-          // (the normal case when the timeout races the end of the command), then stop waiting.
-          timers.push(
-            setTimeout(() => {
-              stderr += errText.end();
-              stderr += `${stderr && !stderr.endsWith("\n") ? "\n" : ""}(stopped waiting: a background process the command started is still running and holding its output open)`;
-              finish(child.exitCode);
-            }, 250),
-          );
-          return;
-        }
-        killed = why;
-        if (pid !== undefined) killTree(pid, () => child.kill("SIGKILL"));
-        else child.kill("SIGKILL");
-        timers.push(setTimeout(() => finish(null), 5000));
-      };
-      child.on("exit", (code) => {
-        exited = true;
-        if (pid !== undefined) running.delete(pid);
-        // After a kill, a survivor can keep the pipes open so "close" never comes: settle soon.
-        if (killed) timers.push(setTimeout(() => finish(code), 250));
-      });
-      if (opts.timeoutMs) timers.push(setTimeout(() => kill("timeout"), opts.timeoutMs));
-      const onAbort = () => kill("interrupted");
-      opts.signal?.addEventListener("abort", onAbort, { once: true });
-      child.on("error", (err) => finish(null, err));
-      child.on("close", (code) => finish(code));
-    });
+    const env = childEnv(this.passSecrets);
+    if (this.shell === "PowerShell") return runCommand(cmd, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT], { ...opts, cwd, env });
+    const bash = bashCommand(command, cmd);
+    return runCommand(cmd, bash.args, { ...opts, cwd, env: { ...(env ?? process.env), ...bash.env } });
   }
 }

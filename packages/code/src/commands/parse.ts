@@ -1,5 +1,6 @@
 // Reading slash commands as they are typed: matching, Tab completion and parsing a submitted line.
 // No I/O here, so it can be tested on its own. The commands themselves are in the registry (index.ts).
+import { closestOf } from "../common/closest.js";
 import { formatHelp } from "./format.js";
 import { COMMANDS, type SlashCommand } from "./index.js";
 
@@ -60,27 +61,11 @@ export function parseLine(line: string): Parsed {
 }
 
 /** The command closest to `name`: a prefix match, or one at most 2 edits away. */
-export function closest(name: string): string | undefined {
-  const prefixed = matchCommands(name);
-  if (name && prefixed.length) return prefixed[0].name;
-  let best: { name: string; d: number } | undefined;
-  for (const c of COMMANDS) {
-    const d = distance(name, c.name);
-    if (d <= 2 && (!best || d < best.d)) best = { name: c.name, d };
-  }
-  return best?.name;
-}
-
-/** Levenshtein distance. */
-function distance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = row;
-  }
-  return prev[b.length];
-}
+export const closest = (name: string): string | undefined =>
+  closestOf(
+    name,
+    COMMANDS.map((c) => c.name),
+  );
 
 /** The command list, one per line, for /help and --help. */
 export const commandHelp = (indent = "  "): string => formatHelp(COMMANDS, indent);

@@ -22,7 +22,7 @@ import type { ContextMeter, Conversation } from "./context-meter.js";
 import type { HookInput, HookOutcome } from "./hooks.js";
 import type { InstructionLoader } from "./instructions.js";
 import { fold } from "./log.js";
-import type { AgentEvent, LogEvent, Message, Usage } from "./types.js";
+import type { AgentEvent, LogEvent, Message, Usage, UsageOrigin } from "./types.js";
 
 /** What a compactor uses of its agent. */
 export interface CompactorHost {
@@ -61,6 +61,8 @@ export interface CompactionRun {
   fire(input: Omit<HookInput, "agent" | "cwd">, id: string): Promise<HookOutcome>;
   /** Right after a new epoch is logged: drop the news it opens with. Returns the instruction files to read again, if any. */
   openEpoch(): InstructionSource | undefined;
+  /** At the end of a compaction, after everything a replay takes as part of it: log what goes on beside the run. */
+  remind(): void;
 }
 
 /** Compacts one agent's conversation, and remembers how its automatic compactions went. */
@@ -135,8 +137,17 @@ export class Compactor {
     const window = meter.window() ?? overflow?.limit ?? (overflow ? Math.floor(0.85 * (overflow.tokens ?? tokensBefore)) : undefined);
     const keep = settings?.keepTokens ?? keepFor(window);
     const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    let origin: UsageOrigin = {};
     const fail = (error: string): CompactionRecord => {
-      const rec: CompactionRecord = { type: "compaction", trigger, ok: false, error, tokensBefore, ...(usage.inputTokens ? { usage } : {}) };
+      const rec: CompactionRecord = {
+        type: "compaction",
+        trigger,
+        ok: false,
+        error,
+        tokensBefore,
+        ...(usage.inputTokens ? { usage } : {}),
+        ...origin,
+      };
       run.record(rec);
       return rec;
     };
@@ -157,6 +168,7 @@ export class Compactor {
     const ask = async (req: ModelRequest): Promise<{ text: string } | { error: string; retry: boolean }> => {
       try {
         const m = await this.host.provider.sample(req, { signal: run.signal, emit: () => {} });
+        origin = { provider: this.host.provider.name, model: m.model, time: Date.now() };
         usage.inputTokens += m.usage.input_tokens;
         usage.outputTokens += m.usage.output_tokens;
         usage.cacheReadTokens += m.usage.cache_read_input_tokens ?? 0;
@@ -202,6 +214,7 @@ export class Compactor {
       tokensBefore,
       tokensAfter: 0,
       usage,
+      ...origin,
       ...(opts.focus?.trim() ? { instructions: opts.focus.trim() } : {}),
       ...(fallback ? { fallback: true as const } : {}),
     };
@@ -231,6 +244,7 @@ export class Compactor {
     }
     const post = await run.fire({ event: "PostCompact", trigger: hookTrigger, summary: summary.text }, id);
     for (const r of post.records) run.record(r);
+    run.remind();
     return rec;
   }
 }

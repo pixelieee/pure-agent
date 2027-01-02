@@ -8,20 +8,67 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Added
 
+- `BackgroundCommands`: shell tools whose commands may go on beside the agent's turns. The model is told when one ends, and a
+  command that takes longer than its call waits goes on instead of being killed. Pure Code does not use it yet.
+- `foregroundTools()`: the same tools for a sub-agent or a fork, which has no background commands.
+- `joinBackgrounds()`: several kinds of background work as one.
+- `Background.remind()`, which may be left out: what the model is told after a compaction about the work that is going on.
+- The live event `call_writing` of `@pure-agent/ai`, for display: what a tool call is given, while the model still writes it.
+- The live event `call_written` of `@pure-agent/ai`, for display: nothing runs before the reply is complete.
+- The `shell` tool takes `description`: what the command is for, in a few words, for the user to read. It is optional and changes
+  nothing about how the command runs.
+- `unread` in the live event `subagent_end`: what the user wrote to a worker of a swarm that it ended without reading, and that nobody else gets.
+- The live event `subagent_queued`: an agent of a swarm waits to start. `subagent_start` may say in `after` whose work it builds on.
+- An `InstructionFile` may have the `kind` `memory`: it goes to the model after the instructions, as notes and not as orders.
+- When instruction files are only deleted, the notice to the model no longer begins with "Instruction files changed".
+- A `Hook` may have `active()`: whether it counts now, asked before its matcher is looked at.
+- `DeferredTools.unavailable()`: sources that give no tools now, and why. `tool_search` names them when it does not find a tool.
 - `findProgram` and `resolveProgram`: the program that a name stands for on PATH. `pathOnlyEnv`: an environment in which
   Windows looks names up on PATH only.
-- `subagent_start` events have a `role`: the name of the tool that `asTool()` made.
+- A `steer` input may say who wrote it, as `by`; its `user` event has the same.
+- `subagent_start` events have a `role`: the name of the tool that `asTool()` made. They may have a `title`: a few words on the
+  task, from who started it.
+- `Executor.lock`, which an executor may leave out: `edit` and `write` hold a file with it while they change it.
+- `asTool()` takes a `count`, which numbers the runs of several tools that share a name.
 - `AgentOptions.background`: work that goes on beside the agent's turns, such as workers in other processes. Its
   reports reach the model as notices, and a run whose model has ended its turn waits for the next one, or for a
   steer, while any of it is going. A run that ends for another reason stops the work; its result
   counts the work's usage. A run that ends with an error has no usage, as before.
 - `LocalExecutor` options take `shell`, a path to bash or PowerShell; `findShell()` and `executor.shellPath`
   say which one runs.
+- `beforeTools`, an option of `stream()` and `run()`: awaited each time tools are about to run, with the calls approved and in
+  the log, so that an app can save it before anything is changed: once for tools that run together, and for each one of those
+  that run in turn.
+- A `Tool` with `permission: "read"` may have `mayChange`: a call may change something, though nobody has to approve it. Such
+  calls run one at a time.
 - `AgentOptions.cacheKey`, put on every request: by default a random key per agent, kept by `fork()`,
   `continueWith()` and sub-agents, which share the conversation's prefix.
+- `usageOf`, `spentBy`, `addUsage` and `emptyUsage`: the tokens of a response or an event, and their sum.
+- The log keeps which provider and model used tokens, and when: `model_response` events have `provider` and `time`;
+  `compaction` events and the `children` of a result have `provider`, `model` and `time` (`UsageOrigin`). Older logs lack them.
 
 ### Changed
 
+- `Background.stop()` is told whether the user interrupted the run, and `take()` is asked until it has nothing more, up to
+  50 times before a turn. It was asked once.
+- What came in from background work is given to the model before a `steer` that waits with it, and no longer after it.
+- `onOutput` of `LocalExecutor.exec()` also gets the line that says that a background process is still running.
+- `maxTurns` has no default: a run has no limit of turns unless one is set. It was 100. With `limitNotices` the model is told only of limits that are set. A run fails after 20 `pause_turn` answers in a row.
+- `UserPromptSubmit` hooks also run for a `steer`, with `steer: true` in their input and in the `hook` event; its `id` is `steer:<n>`. A command hook gets `steer` on stdin too. One that refuses leaves the message out, and
+  the run goes on.
+- Neighbouring calls of `read` tools, sub-agents included, run in parallel also when another call of the same turn is a `write` or
+  `exec`. Before, one such call made all of them run in turn.
+- On Windows the string command of a `commandHook()` runs in the bash that `findShell()` finds, as shell commands do, and in
+  PowerShell only where there is none or with `shell: "powershell"`. `sh` and `bash` are that bash too. In bash a path with
+  backslashes needs quotes or `/`, `$env:NAME` is `$NAME`, `cmd /c` is `cmd //c`, and there is no `$input`: without `shell`, a
+  command that has one of these fails with a message instead of running, and one that bash cannot read is a failure, not a
+  refusal. A variable without a value fails such a command too (`set -u`), also in a pipe or `$(...)`: `${NAME:-}`, or
+  `shell: "bash"`, goes on without one. So does a command that bash does not find, unless there is a `||`. What the hook refused
+  before that holds. It also fails when it ends with 0 and wrote more than 1 MB to stderr. `hookProblem()` tells of the
+  first four and of the usual commands and parameters of PowerShell beforehand, and `defaultHookShell()` which shell it
+  is.
+- The failure of a command hook quotes up to 500 characters of its stderr, not only the first line.
+- **Breaking:** `globToRegExp` is gone. `globMatcher(glob)` gives a function that matches many paths, and `matchesGlob` stays.
 - Programs are looked up on PATH only, in its absolute entries: the program of a `commandHook()` list, the shells, and what
   `LocalExecutor` uses to stop a command. One in the working directory needs its path (`./tool`). On Windows, a `cmd.exe`
   that a hook starts looks names up the same way.
@@ -31,6 +78,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - The tool calls of each sub-agent, and of any run with a `path`, have ids of their own in events, `canUseTool`, hooks and
   the result's `denied` (`#2#call_1_0`): some model APIs number the calls of each conversation alike. The log and what the
   model gets do not have the `#2#`.
+- A run with `limitNotices` stops its background work before its last turn, which then has the reports that came in time, and
+  is told when some work had not stopped. Before, the work was stopped after it. `Background.active` says whether there is any.
 - After a compaction, the quotes of the user's messages leave out notices that came with a message.
 - A turn whose stream broke off is sent again up to ten times, waiting half a second at first and up to ten seconds
   between tries, instead of twice with no wait. A stream that stalled or a request that got no answer is still sent
@@ -46,25 +95,52 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- With an output schema, an answer without calls that ends at the context window is compacted before the next request.
+- A `steer` that comes in the last turn that `maxTurns` allows is not taken, as nothing would answer it. It was logged as if it were.
+- Two agents in different processes that `edit` one file at the same time no longer write over each other's change: the second
+  waits, and goes by the file as it is then.
 - A lasting failure is no longer retried by the provider and by the agent loop on top: the provider's retries
   (`ProviderError.retries`, `timeouts`) count towards the loop's ten. A connection that keeps dropping takes 11 requests instead of
   44, and an endpoint that never answers 3 instead of 12, each of which waits a minute or two.
+- On Windows, Git's bash gets a command as it is written. One of more than about 8,000 characters was cut without an error,
+  such as a long here-document; two backslashes became one; of `ls` and `pwd` on two lines, only `ls` ran.
+- Tool outputs, summaries and other texts that are cut to a length no longer end or start with half a character.
+- A command that prints without end no longer crashes the process. `LocalExecutor` keeps the first and last five million
+  characters of each output, and `ExecResult.printed` says how many there were. The `tool_output` events of one call stop after
+  a million characters.
+- A command that leaves a process in the background (`server &`) returns once it has ended and its output has been quiet for 1.5
+  seconds, or 10 seconds after its end, or at its timeout if that comes first. The process goes on, and no longer ends at its
+  next line of output: that is read and dropped while this process runs. An interrupt before that closes its output.
 - `edit` in a file that mixes CRLF and LF: a snippet matches whichever ending its lines have, each replaced line keeps
   its own, and an added line ends as the one before it. Before, a snippet from an LF part was not found, or came back
   with CRLF. `edit` no longer changes line endings: new text sent with CRLF gets the file's, and an edit that would
   change nothing else is an error.
+- On Windows, a timeout or an interrupt also ends what a script under Git Bash started, such as the server behind
+  `npm run dev`: before, it went on and held its port. The result comes once everything is ended, and so does the end of a
+  run whose command hook was stopped.
 - An agent from `continueWith()` no longer runs `SessionStart` hooks once the session has started, as it is the same
   conversation.
+- `write` over a file whose lines all end in CRLF keeps CRLF, and its result says so. It turned them into LF, and a diff then
+  showed every line as changed.
 - Once a run is interrupted, no hook starts any more. Before, a hook after a tool call (`PostToolUse`,
   `PostToolUseFailure`) or a compaction still started, was not told of the interrupt, and held the run up until it
   ended or timed out.
 - When a run is interrupted before any `SessionStart` hook gave context, these hooks run again with the next run. Before,
   the session went on without their context.
+- The text of an answer that an interrupt or the timeout cuts off stays in the conversation, as a `partial_response` event, and a
+  notice tells the model. The model did not know what the user had read.
 - A command hook that is still running when a run is interrupted is stopped with everything it started also when the
   process exits right after. On Windows the programs it had started could stay behind.
 - `Agent.reset()` also clears the cached context size and the history of automatic compaction. Before, the next
   conversation could start with the old size, which cut its output cap or compacted it at once, or with automatic
   compaction still stopped (#246).
+- In a glob, a comma outside braces is part of a name or separates whole patterns: `a,b.txt` found everything that starts
+  with `a`. And `{` without its `}` is a plain character; it was an error.
+- A glob with many stars is matched in a time that grows with its length and the path's; it could take minutes. One
+  over 2,000 characters is an error, and an interrupt ends `glob` and `grep` also in a folder with very many files.
+- A call whose arguments are not valid JSON is answered with that and where the JSON breaks, instead of `input.path is required`.
+- Windows: a path in Git Bash's form (`/c/work/a.txt`), as `pwd` prints it there, is still refused by the file tools, but the
+  error names the path to use.
 
 ## [0.1.0] - 2026-12-17
 

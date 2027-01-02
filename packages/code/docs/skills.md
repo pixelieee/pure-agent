@@ -18,12 +18,15 @@ Start with the version and date, then one bullet per change, user-facing changes
 |---|---|
 | `.agents/skills` in the working directory and each directory above it, up to the repository root | The project's |
 | `~/.pure/skills`, `~/.agents/skills` | Yours, in every project |
-| The `skills.paths` setting, e.g. `{ "skills": { "paths": ["~/.claude/skills"] } }` | Directories you add |
+| The `skills.paths` setting, e.g. `{ "skills": { "paths": ["~/.claude/skills"] } }` | Directories you add; a project's settings can add directories of its repository, which come after yours |
 
 Each directory is searched for `SKILL.md` up to 6 levels deep, skipping dot-directories and `node_modules`;
 a directory holding a `SKILL.md` is one skill. When two skills share a name, the nearer one wins: the
 working directory's over the root's, the project's over yours. Skills are found when pure starts;
 `/skills reload` looks again. A skill's text is read when it is loaded, so an edit applies at once.
+
+To leave a skill out, name it in your `~/.pure/config.json`: `{ "skills": { "disabled": ["release-notes"] } }`. `/skills` still
+lists it, as `off`. This works for a project's skill too, and a project's settings can't do it.
 
 ## Frontmatter
 
@@ -36,7 +39,9 @@ working directory's over the root's, the project's over yours. Skills are found 
 | `license`, `compatibility`, `metadata` | Accepted and not used |
 | `allowed-tools` | Not honoured: a skill never changes what is approved. `/skills` says so |
 
-Any other key is reported by `/skills`. A skill without a description is skipped, with a note.
+Any other key is reported by `/skills`. A skill without a description is skipped, with a note. `disable-model-invocation` and `user-invocable` take `true`/`false`, `yes`/`no` or `on`/`off` (case-insensitive); any other value (such as `1`, `y`, `null` or nothing) skips the skill with a warning.
+
+Frontmatter sits between leading `---` lines (with no trailing spaces on the opening `---`) and supports top-level `key: value` pairs, double-quoted strings (JSON escapes, falling back to `\"` and `\n` for escapes JSON does not recognise), single-quoted strings (`''` for `'`), indented multiline values, `>`/`|` block scalars, and `#` comments outside quotes. After an empty inline value, indented `-` list items and simple unquoted keys (letters, digits, `_`, `-` followed by `:`) are skipped as nested structures (such as `metadata`); other indented lines (such as quoted or dotted keys) are treated as multiline text.
 
 ## How the model uses them
 
@@ -50,4 +55,6 @@ listing itself stays as it was until `/new`, so the provider's prompt cache keep
 
 ## Running one yourself
 
-`/skill:name what for` sends your message with the skill's instructions attached. `/skills` lists them all.
+`/skill:name what for` sends your message with the skill's instructions attached. The menu that opens at `/` offers the skills
+you can run, by any part of their name. `/skills` lists them all. While a task runs it goes to that task, or waits for its end,
+as any other message does ([keys](keybindings.md)).

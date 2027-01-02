@@ -75,6 +75,19 @@ describe("protected paths", () => {
     assert.equal(matchProtected(cwd, "deploy/secrets/x", { extra: ["secrets"] })?.name, "secrets");
   });
 
+  test("memory files are protected wherever pure runs, also in its own folder or in one of a project's there", () => {
+    const home = tmp();
+    const project = path.join(home, "projects", "x-1");
+    fs.mkdirSync(project, { recursive: true });
+    fs.mkdirSync(path.join(home, "skills"));
+    assert.equal(matchProtected(home, "memory.md", { home })?.name, "pure's own folder");
+    assert.equal(matchProtected(home, "projects/x-1/memory.md", { home })?.name, "pure's own folder");
+    assert.equal(matchProtected(project, "memory.md", { home })?.name, "projects");
+    assert.equal(matchProtected(path.join(home, "skills"), "../Memory.md", { home })?.name, "Memory.md");
+    assert.equal(matchProtected(path.join(home, "skills"), "memory.md", { home }), undefined);
+    assert.equal(matchProtected(tmp(), "memory.md", { home }), undefined, "a project's own file of that name");
+  });
+
   test("the hook asks for writes only; the texts", async () => {
     const cwd = tmp();
     const hook = protectedPathsHook();

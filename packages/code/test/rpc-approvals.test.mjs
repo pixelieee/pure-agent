@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { findShell } from "@pure-agent/core";
 import { SessionStore } from "../dist/session/store.js";
-import { api, client, tmp } from "./cli-harness.mjs";
+import { api, client, root, tmp } from "./cli-harness.mjs";
 
 /** The shell tool runs bash here: "always" then takes chains apart. Else it is Windows PowerShell. */
 const bash = findShell().name === "bash";
@@ -59,7 +59,7 @@ describe("--rpc approvals", () => {
       const id = await wait(mode, tool);
       c.send({ type: "approve", id, allow: false, reason: `no in ${mode}` });
       await ended();
-      assert.equal(result().output, `no in ${mode}`);
+      assert.equal(result().output, `The user refused this call, so it did not run. Their reason: no in ${mode}`);
     }
     await c.close();
   });
@@ -123,6 +123,29 @@ describe("--rpc approvals", () => {
       );
       await c.close();
     }
+  });
+
+  test("a mode that is set answers a swarm worker's MCP call that waits", async () => {
+    const [home, cwd] = [tmp(), tmp()];
+    const fx = { command: process.execPath, args: [path.join(root, "packages/mcp/test/fixtures/server.mjs")] };
+    fs.writeFileSync(path.join(home, "mcp.json"), JSON.stringify({ mcpServers: { fx } }));
+    const echo = { tool: { id: "echo", name: "tool_call", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } };
+    const lead = [{ tool: { id: "w1", name: "agent", input: { name: "w1", task: "look" } } }];
+    const worker = [echo];
+    api.reply = ({ tools }) => (tools.some((t) => t.name === "stop") ? lead : worker).shift() ?? { text: "ok" };
+    const c = await client(["-C", cwd, "--swarm"], { PURE_HOME: home });
+    await c.until((l) => l.type === "mcp_state" && l.state === "ready");
+    c.send({ type: "prompt", content: "go" });
+    const { id, reason } = await c.event("approval_request");
+    assert.equal(reason, "a worker's MCP calls ask each time");
+    c.send({ type: "set", mode: "auto" });
+    await c.until((l) => l.agent === "agent" && l.event?.type === "done");
+    const ran = c.seen.filter((l) => l.event?.type === "tool_result" && l.event.id === id);
+    assert.deepEqual(
+      ran.map((l) => l.event.isError),
+      [false],
+    );
+    await c.close();
   });
 
   test("approve always: what was allowed holds after reset and open", async () => {
