@@ -121,7 +121,8 @@ packages/code/src/
    ├─ permission-mode.ts  what each permission mode runs, asks or refuses (TUI and --rpc)
    ├─ approvals.ts    the gate of both: the mode, the "always" rules and the calls that wait for an answer
    ├─ interactive/    index.ts (start screen, TUI host, plain line prompt), app.ts (the TUI: state, keys,
-   │                  run lifecycle, drawing), keymap.ts, waiting-messages.ts (typed while a task runs, and not taken
+   │                  run lifecycle, drawing), view-settings.ts (/view: colours, background, thinking, tool output),
+   │                  keymap.ts, waiting-messages.ts (typed while a task runs, and not taken
    │                  yet), setup.ts (first run), provider-form.ts
    │                  (/provider), btw-panel.ts, banner.ts (start card),
    │                  lines.ts and menu.ts (the readline prompt and its slash menu)
