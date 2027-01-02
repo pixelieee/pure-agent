@@ -9,7 +9,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 ### Added
 
 - `BackgroundCommands`: shell tools whose commands may go on beside the agent's turns. The model is told when one ends, and a
-  command that takes longer than its call waits goes on instead of being killed.
+  command that takes longer than its call waits goes on instead of being killed. The call that starts a service gives what it prints first.
 - `ToolContext.holdRest()`: a tool that returns before its work is done keeps the later calls of the same turn that may change something from
   running. A shell command that goes to the background without the model having asked for it does so.
 - `Agent.end()` takes notices for the log.
