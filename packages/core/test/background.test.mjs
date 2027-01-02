@@ -63,6 +63,19 @@ describe("background work", () => {
     assert.deepEqual(stops, ["got true"]);
   });
 
+  test("says that the agent only waits, but not in the last turn, which no message sent now would be read in", async () => {
+    const waits = async (maxTurns) => {
+      const bg = work();
+      const run = new Agent({ client: fakeClient(() => ({ content: [text("waiting")] })), tools: [], background: bg, maxTurns }).stream("go");
+      void bg.isWaiting.then(() => bg.end());
+      const seen = [];
+      for await (const { event } of run) seen.push(event.type);
+      return seen.includes("waiting");
+    };
+    assert.equal(await waits(2), true);
+    assert.equal(await waits(1), false);
+  });
+
   test("stop() that fails, or a blank last report, changes neither a result nor an error", async () => {
     const child = { path: "agent/a", usage, stopReason: "interrupted" };
     for (const [stop, take] of [

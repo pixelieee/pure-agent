@@ -136,7 +136,8 @@ export async function waitForBackground(rt: Runtime, until?: number): Promise<bo
     if (signal.aborted) resolve(false);
     else signal.addEventListener("abort", () => resolve(false), { once: true });
   });
-  if (background.active !== false) rt.emit({ type: "waiting" });
+  // In the last turn nothing that is sent now would be read before the run ends.
+  if (background.active !== false && !rt.lastTurn) rt.emit({ type: "waiting" });
   try {
     const more = await Promise.race([background.wait(signal), left]);
     return !rt.signal.aborted && (more || woken.signal.aborted);

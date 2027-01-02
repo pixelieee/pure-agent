@@ -294,7 +294,7 @@ export type LiveEvent =
   /** A tool asks the user (ToolContext.ask): `id` is the call's id, with #2, #3 for further asks in that call. */
   | { type: "question_request"; id: string; questions: Question[] }
   | { type: "fallback"; from: string; to: string }
-  /** The model ended its turn, and the run only waits for the work beside it, until the agent's next event. */
+  /** The model ended its turn, and the run only waits for the work beside it, until the agent's next event. Not in its last turn. */
   | { type: "waiting" }
   /** A compaction started; its `compaction` log event follows. `tokens`: the estimated request size. */
   | { type: "compaction_start"; trigger: CompactionTrigger; tokens: number }

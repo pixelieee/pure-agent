@@ -9,7 +9,7 @@ session. Key bindings cannot be changed yet.
 |---|---|---|
 | Enter | Send | Send it to the running task: the model gets it at the next step, and the task goes on |
 | Enter twice | Send | Interrupt and send: the second Enter, on the empty input, stops the task and sends at once what still waits. Commands in the background go on. When the task has the message already, it does nothing |
-| Ctrl+Enter | Send | Queue the message: it is sent as the next task, after this one |
+| Ctrl+Enter | Send | Queue the message: it is sent when the agent has nothing left to do, as the next task or while this one only waits |
 | Esc | Twice on a non-empty input: clear it | Stop the task. What you typed stays; Enter then sends it as the next task |
 | Ctrl+B | Move the cursor one character left | Move the shell command that the task waits for to the [background](permissions-and-security.md#background-commands): the model goes on, and is told when the command ends. With no such command: move the cursor |
 | Ctrl+C | Clear the input; on an empty input, twice within 2 s: quit | Stop the task |
