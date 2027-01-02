@@ -254,6 +254,7 @@ describe("cli interactive", () => {
     await t.type("\r"); // the agent takes it at once: the workers are not stopped for it
     assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
     assert.match(await t.screen(), /Waiting for workers[\s\S]*↳ goes to the agent now: also the docs[\s\S]*enter send now · esc stop all/);
+    run.pushAs({ ...ask, agent: "agent", event: { type: "user", content: "also the docs", steer: true } });
     t.ui.inform(['It has not read your message: "one\ntwo\nthree"']);
     assert.match(await t.screen(), /message: "one *\n *two *\n *three" *\n/, "each line of it has a row of its own");
     state.waiting = "background commands";
@@ -533,6 +534,33 @@ describe("cli interactive", () => {
     t.runs[0].end();
     await t.screen();
     assert.deepEqual(t.tasks, ["first"]);
+  });
+
+  test("queued messages go to the agent in their order once it only waits for work beside it", async () => {
+    const state = { rows: [{ name: "sh-ab12", doing: "npm test · 9s" }] };
+    const t = setup({ swarm: { beside: () => state } });
+    await t.type("first\r");
+    await t.type("later\x1b[13;5u");
+    await t.type("/skill:gone x\x1b[13;5u");
+    await t.type("and this\x1b[13;5u");
+    assert.match(await t.screen(), /queued · after this task \(enter sends now · ↑ edits\): later/);
+    assert.deepEqual(t.runs[0].sent, []);
+    const send = t.runs[0].send;
+    t.runs[0].send = (input) => {
+      if (input.content?.startsWith?.("/skill:gone")) throw new Error("no skill gone");
+      return send.call(t.runs[0], input);
+    };
+    state.waiting = "background commands";
+    t.runs[0].push({ type: "waiting" });
+    await t.screen();
+    assert.deepEqual(
+      t.runs[0].sent.map((m) => m.content),
+      ["later", "and this"],
+    );
+    assert.match(await t.screen(), /no skill gone[\s\S]*goes to the agent now: later\n.*goes to the agent now: and this/);
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "later\n\nand this"], "what the run did not take is sent once more");
   });
 
   test("a skill among the messages that wait is a task of its own, and the others keep their order", async () => {

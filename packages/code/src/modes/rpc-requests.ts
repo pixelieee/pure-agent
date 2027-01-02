@@ -7,7 +7,6 @@
 // every field is checked here.
 import path from "node:path";
 import { API_NAMES, EFFORT_LEVELS, splitModel, type CustomProvider, type Effort } from "@pure-agent/ai";
-import type { AsideResult } from "@pure-agent/core";
 import { blocksOf } from "../common/blocks.js";
 import { BASE_URL, configureKey, PROVIDER_NAME, type ProviderSetup } from "../config/configure-provider.js";
 import { KEY_VARS } from "../config/credentials.js";
@@ -19,6 +18,8 @@ import { nameConversation } from "../session/naming.js";
 import { providerProblem } from "../session/no-provider.js";
 import { replay, sessionTitle, SessionStore } from "../session/store.js";
 import { usageHistory } from "../session/usage-history.js";
+import { waitsFor } from "./beside.js";
+import type { Answer } from "./late-messages.js";
 import { anthropicReady, type ModeContext, needsSetup, noProvider } from "./context.js";
 import { SAFE_MODES } from "./permission-mode.js";
 import { AUDIO_REQUESTS } from "./rpc-audio.js";
@@ -269,14 +270,19 @@ const REQUESTS: Record<string, RpcRequest> = {
     async run(ctx, msg, late, _gone, tell) {
       const { text: content, images } = contentOf(msg);
       withProvider(ctx);
-      const line = ({ text, tools }: AsideResult) => ({ type: "aside", text: text.trim(), tools });
+      const line = ({ text, tools }: Answer) => ({ type: "aside", text: text.trim(), tools });
       for (const name of ["steer", "stream"])
         if (msg[name] !== undefined && typeof msg[name] !== "boolean") throw new Error(`"${name}" is true or false`);
       const opts = { images, ...(msg.stream === true && { onText: (delta: string) => tell({ type: "aside_text", delta }) }) };
       if (!msg.steer) return line(await ctx.session.side.ask(content, opts));
       if (!ctx.current) throw new Error("nothing is running");
       ctx.session.withSkill(content); // one that is not there is said now, not after the answer
-      const { steered, ...said } = await late.pass(blocksOf(content, images), (signal) => ctx.session.side.reply(content, { ...opts, signal }));
+      // A task that only waits answers at once itself: an answer beside it would be the same one twice.
+      const message = blocksOf(content, images);
+      const ask = waitsFor(ctx.session)
+        ? async () => ({ answer: { text: "", tools: [] }, message })
+        : (signal: AbortSignal) => ctx.session.side.reply(content, { ...opts, signal });
+      const { steered, ...said } = await late.pass(message, ask);
       return { ...("error" in said ? { type: "error", message: said.error } : line(said.answer)), steered };
     },
   },

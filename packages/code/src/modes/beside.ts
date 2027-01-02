@@ -66,6 +66,10 @@ export function besideNow({ swarm, commands }: Pick<AgentSession, "swarm" | "com
     ...(swarm ? workersNow(swarm.list()) : []),
     ...running.map((c) => ({ name: c.id, doing: `${c.service ? "service" : duration(Date.now() - c.startedAt, false)} · ${purpose(c)}` })),
   ];
-  if (!rows.length) return undefined;
-  return { rows, ...(swarm?.awaited.length ? { waiting: "workers" } : commands?.awaited ? { waiting: "background commands" } : {}) };
+  const waiting = waitsFor({ swarm, commands });
+  return rows.length ? { rows, ...(waiting && { waiting }) } : undefined;
 }
+
+/** What the running task has nothing to do but wait for, if it is so. */
+export const waitsFor = ({ swarm, commands }: Pick<AgentSession, "swarm" | "commands">): Beside["waiting"] =>
+  swarm?.awaited.length ? "workers" : commands?.awaited ? "background commands" : undefined;

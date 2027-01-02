@@ -370,7 +370,7 @@ export class Interactive {
     try {
       run = this.host.start(this.approvals.task(text));
     } catch (err) {
-      return this.transcript.error(this.host.describeError(err));
+      return this.failed(err);
     }
     this.run = { run, start: Date.now() };
     this.transcript.queuedNext = queued;
@@ -385,7 +385,7 @@ export class Interactive {
       for await (const env of run) this.event(env);
       await run.result;
     } catch (err) {
-      this.transcript.error(this.host.describeError(err));
+      this.failed(err);
     } finally {
       this.run = null;
       this.prompts = [];
@@ -411,6 +411,7 @@ export class Interactive {
     const e = env.event;
     if (this.frameLog && !this.firstEvent && e.type !== "user") (this.firstEvent = true), this.frameLog.mark(`first-event ${e.type}`);
     if (settlesSteer(env)) this.waiting.taken();
+    if (e.type === "waiting" && env.agent === "agent") this.waiting.handOver(this.steer, this.failed);
     if (e.type === "approval_request") {
       const shown = this.approvals.shown(e);
       // Asked just before a switch to another mode: decided like the calls after it.
@@ -892,12 +893,17 @@ export class Interactive {
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
     const steer = (this.enter === "steer") !== (intent === "send-other") || this.atOnce;
     try {
-      if (steer) this.run.run.send({ type: "steer", content: this.approvals.task(text) });
+      if (steer) this.steer(text);
       this.waiting.add(steer ? "steer" : "queue", text);
     } catch (err) {
-      this.transcript.error(this.host.describeError(err)); // a skill that is not there
+      this.failed(err); // a skill that is not there
     }
   }
+
+  /** Put a message into the running task. */
+  private readonly steer = (text: string): void => this.run!.run.send({ type: "steer", content: this.approvals.task(text) });
+
+  private readonly failed = (err: unknown): void => this.transcript.error(this.host.describeError(err));
 
   private busyKeys(): [string, string][][] {
     return busyKeys(this.legacyKeys, this.atOnce, this.enter, this.waiting.queued, this.host.waitsForCommand?.());
