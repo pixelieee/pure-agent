@@ -61,6 +61,8 @@ export interface CompactionRun {
   fire(input: Omit<HookInput, "agent" | "cwd">, id: string): Promise<HookOutcome>;
   /** Right after a new epoch is logged: drop the news it opens with. Returns the instruction files to read again, if any. */
   openEpoch(): InstructionSource | undefined;
+  /** At the end of a compaction, after everything a replay takes as part of it: log what goes on beside the run. */
+  remind(): void;
 }
 
 /** Compacts one agent's conversation, and remembers how its automatic compactions went. */
@@ -242,6 +244,7 @@ export class Compactor {
     }
     const post = await run.fire({ event: "PostCompact", trigger: hookTrigger, summary: summary.text }, id);
     for (const r of post.records) run.record(r);
+    run.remind();
     return rec;
   }
 }
