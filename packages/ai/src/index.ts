@@ -1,6 +1,7 @@
 // @pure-agent/ai — talking to models: the message vocabulary, the Provider interface and its adapters, the model
 // catalog and the provider registry. Knows nothing about agents, tools that run, or files.
-// A new public name is added here by hand. Nothing warns when a type that other code would need is missing.
+// A new public name is added here by hand. check-leftovers finds one that nothing uses; nothing warns when one that is used in src
+// is missing here.
 export {
   ANTHROPIC_EFFORTS,
   contextWindowOf,

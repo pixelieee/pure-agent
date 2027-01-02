@@ -1,6 +1,7 @@
 // @pure-agent/core — the kernel: one loop, a handful of tools, an executor seam, an append-only log.
 // Models are @pure-agent/ai's business; only the types this package's own API uses are re-exported here.
-// A new public name is added here by hand. Nothing warns when a type that other code would need is missing.
+// A new public name is added here by hand. check-leftovers finds one that nothing uses; nothing warns when one that is used in src
+// is missing here.
 export { Agent, defaultSystemPrompt } from "./agent.js";
 export { DEFAULT_MODEL } from "@pure-agent/ai";
 export type { Background, BackgroundReport } from "./background.js";
