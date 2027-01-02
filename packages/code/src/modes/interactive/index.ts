@@ -35,7 +35,8 @@ import { summarizeInput } from "../render.js";
 import { c, safe } from "../../common/terminal-text.js";
 import { swarmTable, waitsFor } from "../swarm-table.js";
 import { runTask } from "../task.js";
-import { Interactive, startScheme } from "./app.js";
+import { Interactive } from "./app.js";
+import { startScheme } from "./view-settings.js";
 import { type CardExtras, printBanner } from "./banner.js";
 import { packageVersion } from "../../version.js";
 
