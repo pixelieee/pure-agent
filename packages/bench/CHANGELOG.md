@@ -6,6 +6,10 @@ All notable changes to `@pure-agent/bench` (the `pure-bench` command) are record
 
 ## [Unreleased]
 
+### Added
+
+- Harbor can record model requests and report token use, list prices and latency. Replay saved packets offline with `writeAccounting`.
+
 ### Changed
 
 - `docker` is looked up on PATH only.

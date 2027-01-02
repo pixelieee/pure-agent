@@ -5,6 +5,8 @@
 // verifier container and writes /logs/verifier/reward.json.
 import fs from "node:fs";
 import path from "node:path";
+import type { Provider } from "@pure-agent/core";
+import { readPricing, recordRequests, writeAccounting, type TaskOutcome } from "./accounting.js";
 import { attempt, pool, safeName, writeJson, zeroUsage, type BenchOptions, type TrialResult } from "./common.js";
 import { checkImageRef, copyOutFile, dockerSandbox, shq, type ContainerExecutor, type Sandbox } from "./executors/docker.js";
 import { renderReport } from "./report.js";
@@ -129,7 +131,20 @@ function imageCache(sandbox: Sandbox) {
   };
 }
 
-export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promise<TrialResult[]> {
+/** Run Harbor trials. Supplying a provider and price file also records costs in a fresh accounting directory. */
+export async function runHarbor(
+  tasks: HarborTask[],
+  opts: BenchOptions & { accounting?: { provider: Provider; pricingFile: string } },
+): Promise<TrialResult[]> {
+  const accounting = path.join(opts.outDir, "accounting");
+  const outcomes: TaskOutcome[] = [];
+  if (opts.accounting) {
+    const pricing = readPricing(opts.accounting.pricingFile);
+    fs.mkdirSync(opts.outDir, { recursive: true });
+    fs.mkdirSync(accounting);
+    fs.writeFileSync(path.join(accounting, "log.jsonl"), "");
+    writeJson(path.join(accounting, "pricing.json"), pricing);
+  }
   const jobs = tasks.flatMap((task) =>
     opts.models.flatMap((model) => Array.from({ length: opts.trials ?? 1 }, (_, i) => ({ task, model, trial: i + 1 }))),
   );
@@ -157,11 +172,16 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
       artifacts: [],
     };
     opts.log?.(`▶ ${label}`);
+    let start: number | undefined;
+    let toolCalls = 0;
     let agentBox: ContainerExecutor | undefined;
     let verifierBox: ContainerExecutor | undefined;
     try {
       fs.mkdirSync(dir, { recursive: true });
       const envImage = task.image ?? (await image(path.join(task.dir, "environment"), `pure-bench-env-${safeName(task.name).toLowerCase()}`));
+      const verifierImage = () => image(path.join(task.dir, "tests"), `pure-bench-verifier-${safeName(task.name).toLowerCase()}`);
+      const readyVerifier = opts.accounting && task.verifierSeparate ? await verifierImage() : undefined;
+      start = Date.now();
       agentBox = await sandbox.start(envImage, { workdir: task.workdir, network: task.agentNetwork });
       const a = await attempt({
         label,
@@ -172,7 +192,11 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
         maxTurns: opts.maxTurns,
         timeoutSec: task.agentTimeoutSec,
         client: opts.client,
-        onEvent: opts.onEvent,
+        provider: opts.accounting && recordRequests(opts.accounting.provider, accounting, label),
+        onEvent: (trial, env) => {
+          if (env.event.type === "tool_call") toolCalls++;
+          opts.onEvent?.(trial, env);
+        },
       });
       r.durationMs = a.durationMs;
       if (a.run)
@@ -206,7 +230,7 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
       // Verify in a fresh container (or the agent's, when the task asks for a shared environment).
       let vbox = agentBox;
       if (task.verifierSeparate) {
-        const tag = await image(path.join(task.dir, "tests"), `pure-bench-verifier-${safeName(task.name).toLowerCase()}`);
+        const tag = readyVerifier ?? (await verifierImage());
         verifierBox = vbox = await sandbox.start(tag, { workdir: task.workdir, network: task.verifierNetwork });
         // Each artifact from its own staged file, back at the path it came from.
         for (const [src, p] of copied) await vbox.copyIn(src, p);
@@ -238,6 +262,11 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
     } catch (err) {
       r.error = [r.error, err instanceof Error ? err.message : String(err)].filter(Boolean).join("; ");
     } finally {
+      if (opts.accounting) {
+        const passed = r.passed === true && !r.error && r.stopReason === "end_turn";
+        const end = Date.now();
+        outcomes.push({ task: label, start: start ?? end, end, passed, toolCalls });
+      }
       await verifierBox?.dispose();
       await agentBox?.dispose();
     }
@@ -252,5 +281,6 @@ export async function runHarbor(tasks: HarborTask[], opts: BenchOptions): Promis
     results.map((x) => ({ ...x, artifacts: x.artifacts.map((y) => y.path) })),
   );
   fs.writeFileSync(path.join(opts.outDir, "report.html"), renderReport(results, path.resolve(opts.outDir)));
+  if (opts.accounting) writeAccounting(accounting, outcomes);
   return results;
 }

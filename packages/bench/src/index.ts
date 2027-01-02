@@ -11,6 +11,7 @@ export {
   type ModelSpec,
   type TrialResult,
 } from "./common.js";
+export { recordRequests, writeAccounting, type TaskOutcome } from "./accounting.js";
 export { loadCase, loadCases, runCases, type CaseSpec, type Grader } from "./cases.js";
 export { renderReport } from "./report.js";
 export { parseToml, type TomlTable, type TomlValue } from "./toml.js";
