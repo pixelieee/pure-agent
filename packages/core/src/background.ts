@@ -40,6 +40,15 @@ export interface Background {
   remind?(): BackgroundReport | undefined;
 }
 
+/** Tell the run's background work that a message came. Nothing that goes wrong in there may keep the message, or what comes with it, from the run. */
+export function steered(rt: Runtime): void {
+  try {
+    rt.background()?.steered?.();
+  } catch {
+    // The message is read at the next turn all the same.
+  }
+}
+
 /** So many reports are taken in at once; any others wait for the next time. */
 const REPORTS_MAX = 50;
 

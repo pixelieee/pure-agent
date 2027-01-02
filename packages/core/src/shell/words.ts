@@ -23,9 +23,12 @@ export function duration(ms: number): string {
 /** Output may contain anything, also what looks like the end of a notice. */
 export const quoted = (text: string) => text.replace(/<(\/?notice)/gi, "&lt;$1");
 
-/** The command on one line, cut. */
-function nameOf({ command }: CommandInfo): string {
-  const line = command.trim().replace(/\s*\n\s*/g, " ");
+/** What is said of a command in a list: what it is for, or else the command itself. */
+const titleOf = (c: CommandInfo): string => oneLine(c.description ?? c.command);
+
+/** A text on one line, cut. */
+function oneLine(text: string): string {
+  const line = text.trim().replace(/\s*\n\s*/g, " ");
   const cut = startOf(line, NAME_MAX);
   return cut === line ? line : `${cut}…`;
 }
@@ -89,7 +92,7 @@ export function endNotice(command: Command, closed = false): string {
   const head = [
     `The background command ${c.id} ${how}.`,
     ...(c.description ? [`Purpose: ${quoted(c.description)}`] : []),
-    `Command: ${quoted(nameOf(c))}`,
+    `Command: ${quoted(oneLine(c.command))}`,
     ...(c.file && !all ? [`All of its output: ${c.file}`] : []),
   ];
   return `${head.join("\n")}\n\n${output}`;
@@ -103,14 +106,16 @@ export function progress(commands: Command[]): string {
     const last = command
       .last(PROGRESS_LINES)
       .text.split("\n")
-      .map((l) => `  ${quoted(startOf(l.trimEnd(), LINE_MAX))}`);
-    return `- ${quoted(c.description ?? nameOf(c))} (${where}), for ${took(c)}. ${last.join("").trim() ? `It printed last:\n${last.join("\n")}` : "It has printed nothing."}`;
+      .map((l) => l.trimEnd())
+      // A progress bar writes over itself: what it shows now is what follows the last return.
+      .map((l) => `  ${quoted(startOf(l.slice(l.lastIndexOf("\r") + 1), LINE_MAX))}`);
+    return `- ${quoted(titleOf(c))} (${where}), for ${took(c)}. ${last.join("").trim() ? `It printed last:\n${last.join("\n")}` : "It has printed nothing."}`;
   });
   return `Commands that run now:\n${parts.join("\n")}`;
 }
 
 /** What is still running, for a conversation whose beginning was summarized. */
 export function stillRunning(commands: CommandInfo[]): string {
-  const lines = commands.map((c) => `- ${c.id}${c.service ? " (a service)" : ""}, for ${took(c)}: ${quoted(c.description ?? nameOf(c))}`);
+  const lines = commands.map((c) => `- ${c.id}${c.service ? " (a service)" : ""}, for ${took(c)}: ${quoted(titleOf(c))}`);
   return `Still running in the background:\n${lines.join("\n")}`;
 }

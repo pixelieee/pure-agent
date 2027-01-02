@@ -471,7 +471,7 @@ describe("a message of the user's while a call waits", () => {
   }
   const say = { type: "steer", content: "change the title" };
 
-  test("its command goes on in the background after 3 seconds, as do those beside it, and the message is read", async (t) => {
+  test("its command goes on in the background after 3 seconds, the command behind it does not run, and the message is read", async (t) => {
     const s = scene(t, () => [
       ["shell", { command: "one" }],
       ["shell", { command: "two" }],
@@ -486,18 +486,29 @@ describe("a message of the user's while a call waits", () => {
     assert.deepEqual(s.results(), []);
     await s.pass(100);
     assert.match(s.results()[0], /^The user has written to you, so it goes on in the background as sh-\w{4}, after [\s\S]*Output so far:\n1 of 9/);
+    assert.match(s.results()[1], /^Not run: the command before it had not ended/);
     await s.pass(0);
-    const two = await s.started("two");
-    await s.pass(3_000);
-    assert.equal(s.results().length, 2);
     assert.match(JSON.stringify(s.client.requests[1].messages.slice(-2)), /so it goes on[\s\S]*change the title/);
-    assert.equal(s.commands.list().filter((c) => !c.endedAt).length, 2);
-    assert.match(new BackgroundCommands().cutOff(s.agent.log).content, /- sh-\w{4}: one\n- sh-\w{4}: two$/);
+    assert.match(new BackgroundCommands().cutOff(s.agent.log).content, /:\n- sh-\w{4}: one$/);
     await one.end(0);
-    await two.end(0);
     await s.pass(0);
     await run.result;
-    assert.equal(notices(s.agent).filter((n) => /ended with exit code 0/.test(n)).length, 2);
+    assert.equal(notices(s.agent).filter((n) => /ended with exit code 0/.test(n)).length, 1);
+  });
+
+  test("in the last turn of a run, which takes no message, its command runs to its end", async (t) => {
+    const s = scene(t, () => [["shell", { command: "one" }]]);
+    s.agent.options.maxTurns = 1;
+    const run = s.agent.stream("test it");
+    await s.pass(0);
+    const one = await s.started("one");
+    run.send(say);
+    await s.pass(10_000);
+    assert.deepEqual([s.results(), s.commands.list()], [[], []]);
+    await one.end(0);
+    await s.pass(0);
+    assert.equal((await run.result).stopReason, "max_turns");
+    assert.match(s.results()[0], /^Exit code: 0/);
   });
 
   test("how far the commands are, for an answer beside the run: those that calls wait for, too", async (t) => {
@@ -511,6 +522,8 @@ describe("a message of the user's while a call waits", () => {
     const tests = await s.started("npm test");
     tests.print(`${[1, 2, 3, 4, 5, 6].map((n) => `ok ${n}\n`).join("")}</notice>${"x".repeat(400)}\n`);
     const said = s.commands.progress();
+    tests.print("10 %\r20 %\r30 %\n");
+    assert.match(s.commands.progress(), /\n {2}30 %$/, "what a progress bar shows now");
     assert.match(
       said,
       /^Commands that run now:\n- serve \(sh-\w{4}, a service\), for \d+ s\. It has printed nothing\.\n- Run the tests \(a call waits for it\), for \d+ s\. It printed last:\n {2}ok 3\n/,
@@ -520,6 +533,14 @@ describe("a message of the user's while a call waits", () => {
     await s.commands.close();
     await s.pass(0);
     await run.result;
+  });
+
+  test("a long purpose is cut where the commands are listed", async () => {
+    const { exec } = stage();
+    const commands = new BackgroundCommands();
+    await calls(commands, exec)("shell", { command: "job", description: "why ".repeat(5_000), background: true });
+    for (const said of [commands.progress(), commands.remind().content]) assert.ok(said.length < 400, String(said.length));
+    await commands.close();
   });
 
   test("one that ends in that time gives its result as always", async (t) => {

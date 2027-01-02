@@ -221,6 +221,7 @@ export class Loop {
         rt.record({ type: "notice", content, source: "limits" });
       }
       turns++;
+      rt.lastTurn = turns >= maxTurns;
 
       let response: ModelResponse;
       try {

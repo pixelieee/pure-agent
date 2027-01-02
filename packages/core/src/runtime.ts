@@ -1,7 +1,7 @@
 // One run (or one compact() call) while it goes on: what its parts share. The agent makes it, the loop and the tools
 // use it, and inputs from outside (a steer, an approval, an answer) find what waits for them here.
 import { checkAnswer } from "./ask.js";
-import type { Background } from "./background.js";
+import { steered, type Background } from "./background.js";
 import type { CallIds, UsedCallIds } from "./call-ids.js";
 import type { DispatchOptions, HookInput, HookOutcome } from "./hooks.js";
 import type { StreamOptions } from "./options.js";
@@ -45,6 +45,8 @@ export interface Runtime extends RunSetup {
   childRuns: NonNullable<RunResult["children"]>;
   /** The text of the answer that is coming in, or of the last one. */
   saying: string;
+  /** The run is in its last model turn, and takes no more messages. */
+  lastTurn?: boolean;
   /** The run's timeout went off (it aborted the signal). */
   timedOut?: boolean;
   /** Calls the permission check denied in this run, for its result. */
@@ -60,7 +62,7 @@ export function newRuntime(setup: RunSetup): Runtime {
 export function deliver(input: Input, rt: Runtime): void {
   if (input.type === "steer") {
     rt.steers.push({ content: input.content, ...(input.by === undefined ? {} : { by: input.by }) });
-    rt.background()?.steered?.();
+    if (!rt.lastTurn) steered(rt);
     rt.wake?.();
   } else if (input.type === "answer" && rt.questions.has(input.id)) {
     const q = rt.questions.get(input.id)!;
