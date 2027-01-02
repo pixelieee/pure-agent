@@ -361,16 +361,16 @@ describe("in the terminal", () => {
     let started = false;
     const service = call({ command: "serve", service: true }).then(() => (started = true));
     await new Promise(setImmediate);
-    assert.equal(moveWaited({ commands }), false);
+    assert.equal(moveWaited({ commands }), 0);
     await new Promise(setImmediate);
     assert.equal(started, false, "it still waits for the first output");
     const long = call({ command: "npm test" });
     await new Promise(setImmediate);
-    assert.equal(moveWaited({ commands }), true);
+    assert.equal(moveWaited({ commands }), 1);
     assert.match(await long, /^The user moved it to the background/);
     await commands.close();
     await service;
-    assert.equal(moveWaited({}), false);
+    assert.equal(moveWaited({}), 0);
   });
 
   test("the rows beside the task, and what it waits for", () => {

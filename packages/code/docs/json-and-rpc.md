@@ -390,6 +390,8 @@ same `req`. The events of a task, and its failure, do not.
   are read meanwhile; for one that has ended already it comes at once and says how. The agent is told that the user stopped it.
 - **`move_to_background`.** The command that the task waits for goes on in the background, and the agent goes on at once, as with Ctrl+B in
   the terminal. `moved` in the reply is how many commands that were: 0 when the task waits for none. A `background_command` line tells of each.
+  The later calls of the same turn that change something [do not run](permissions-and-security.md#background-commands), and in the last turn that
+  `--max-turns` allows, the command is stopped a moment later, with the task.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,
