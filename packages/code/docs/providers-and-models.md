@@ -115,7 +115,7 @@ and the environment variable that holds its key:
 |---|---|
 | `api` | `chat` (OpenAI Chat Completions; most compatible hosts), `responses` (OpenAI Responses) or `anthropic` (Messages, in compatible mode) |
 | `baseURL` | Where requests go: `http://` or `https://` |
-| `keyEnv` | The variable with the key. It is all that this provider is sent of your environment: `ANTHROPIC_CUSTOM_HEADERS`, for instance, applies to Anthropic only. Leave it out for a server that needs none. End it in `_API_KEY`: shell commands see a variable whose name does not [look like a credential](permissions-and-security.md#secrets-in-the-environment), such as `RELAY_KEY` |
+| `keyEnv` | The variable with the key. It is all that this provider is sent of your environment: `ANTHROPIC_CUSTOM_HEADERS`, for instance, applies to Anthropic only. Leave it out for a server that needs none. End it in `_API_KEY`: shell commands see a variable whose name does not [look like a credential](permissions-and-security.md#secrets-in-the-environment), such as `RELAY_KEY`, and of `credentials.json` only names like `RELAY_API_KEY`, in capitals, are read at start (a key saved under another name: set the provider up again in `/provider` and save the key) |
 | `model` | The model when none is given. Without it, pass `-m` |
 
 Use one with `-P <name>`, `-m <name>/<id>`, `PURE_PROVIDER`, or `/model <name>/<id>`; its models join the
