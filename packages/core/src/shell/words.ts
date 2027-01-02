@@ -1,9 +1,13 @@
 // What the model is told about its background commands. Facts only: what is running, how it ended, what it printed.
 import { startOf } from "../cut.js";
-import type { Command, CommandInfo } from "./command.js";
+import type { Command, CommandInfo, MovedBy } from "./command.js";
 
 /** Lines of output in the notice of an end. */
 const NOTICE_LINES = 20;
+/** Lines of output of each command in progress(). */
+const PROGRESS_LINES = 5;
+/** Characters of one such line: a progress bar may be a long one. */
+const LINE_MAX = 300;
 /** Characters of a command that is named in a text. */
 const NAME_MAX = 200;
 
@@ -45,12 +49,13 @@ export function stateOf(c: CommandInfo): string {
   }
 }
 
-/** The result of a call whose command goes on without it. `why`: its time was up, the user moved it, or the model asked for it. */
-export function goesOn(c: CommandInfo, why: "asked" | "time" | "user", soFar: string): string {
+/** The result of a call whose command goes on without it. */
+export function goesOn(c: CommandInfo, why: MovedBy, soFar: string): string {
   const begin = {
     asked: `Running in the background as ${c.id}.`,
     time: `Not ended after ${took(c)}: it goes on in the background as ${c.id}, so there is no need to start it again.`,
     user: `The user moved it to the background after ${took(c)}, where it goes on as ${c.id}.`,
+    message: `The user has written to you, so it goes on in the background as ${c.id}, after ${took(c)}.`,
   }[why];
   const end = c.service
     ? "It is a service: the task does not wait for it, and it goes on after the task."
@@ -88,6 +93,20 @@ export function endNotice(command: Command, closed = false): string {
     ...(c.file && !all ? [`All of its output: ${c.file}`] : []),
   ];
   return `${head.join("\n")}\n\n${output}`;
+}
+
+/** How far the commands are that run now, those of a call that waits too: for an answer beside the run. */
+export function progress(commands: Command[]): string {
+  const parts = commands.map((command) => {
+    const c = command.info();
+    const where = command.inBackground ? `${c.id}${c.service ? ", a service" : ""}` : "a call waits for it";
+    const last = command
+      .last(PROGRESS_LINES)
+      .text.split("\n")
+      .map((l) => `  ${quoted(startOf(l.trimEnd(), LINE_MAX))}`);
+    return `- ${quoted(c.description ?? nameOf(c))} (${where}), for ${took(c)}. ${last.join("").trim() ? `It printed last:\n${last.join("\n")}` : "It has printed nothing."}`;
+  });
+  return `Commands that run now:\n${parts.join("\n")}`;
 }
 
 /** What is still running, for a conversation whose beginning was summarized. */

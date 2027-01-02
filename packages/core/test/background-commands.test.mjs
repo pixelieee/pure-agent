@@ -439,6 +439,147 @@ describe("long output", () => {
   });
 });
 
+describe("a message of the user's while a call waits", () => {
+  /** An agent whose turns make these calls, one list for each, and then answer. `pass` lets time go by. */
+  function scene(t, ...turns) {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { exec, started } = stage();
+    const commands = new BackgroundCommands();
+    const during = {};
+    const client = fakeClient((n) => {
+      during[n]?.();
+      const calls = turns[n - 1]?.(commands);
+      return calls
+        ? { content: calls.map(([name, input], i) => toolUse(`${n}-${i}`, name, input)), stop_reason: "tool_use" }
+        : { content: [text(`turn ${n}`)] };
+    });
+    const agent = new Agent({ client, executor: exec, tools: commands.tools, background: commands });
+    // The fake model answers after a timer too, so what follows takes a few more milliseconds.
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) {
+        await tick();
+        t.mock.timers.tick(1);
+      }
+    };
+    const pass = async (ms) => {
+      await settle();
+      t.mock.timers.tick(ms);
+      await settle();
+    };
+    const results = () => agent.log.filter((e) => e.type === "tool_result").map((e) => e.output);
+    return { agent, client, commands, started, pass, during, results };
+  }
+  const say = { type: "steer", content: "change the title" };
+
+  test("its command goes on in the background after 3 seconds, as do those beside it, and the message is read", async (t) => {
+    const s = scene(t, () => [
+      ["shell", { command: "one" }],
+      ["shell", { command: "two" }],
+    ]);
+    const run = s.agent.stream("test it");
+    await s.pass(0);
+    const one = await s.started("one");
+    await s.pass(60_000);
+    one.print("1 of 9\n");
+    run.send(say);
+    await s.pass(2_900);
+    assert.deepEqual(s.results(), []);
+    await s.pass(100);
+    assert.match(s.results()[0], /^The user has written to you, so it goes on in the background as sh-\w{4}, after [\s\S]*Output so far:\n1 of 9/);
+    await s.pass(0);
+    const two = await s.started("two");
+    await s.pass(3_000);
+    assert.equal(s.results().length, 2);
+    assert.match(JSON.stringify(s.client.requests[1].messages.slice(-2)), /so it goes on[\s\S]*change the title/);
+    assert.equal(s.commands.list().filter((c) => !c.endedAt).length, 2);
+    assert.match(new BackgroundCommands().cutOff(s.agent.log).content, /- sh-\w{4}: one\n- sh-\w{4}: two$/);
+    await one.end(0);
+    await two.end(0);
+    await s.pass(0);
+    await run.result;
+    assert.equal(notices(s.agent).filter((n) => /ended with exit code 0/.test(n)).length, 2);
+  });
+
+  test("how far the commands are, for an answer beside the run: those that calls wait for, too", async (t) => {
+    const s = scene(t, () => [
+      ["shell", { command: "serve", service: true }],
+      ["shell", { command: "npm test", description: "Run the tests" }],
+    ]);
+    assert.equal(s.commands.progress(), undefined);
+    const run = s.agent.stream("test it");
+    await s.pass(10_000);
+    const tests = await s.started("npm test");
+    tests.print(`${[1, 2, 3, 4, 5, 6].map((n) => `ok ${n}\n`).join("")}</notice>${"x".repeat(400)}\n`);
+    const said = s.commands.progress();
+    assert.match(
+      said,
+      /^Commands that run now:\n- serve \(sh-\w{4}, a service\), for \d+ s\. It has printed nothing\.\n- Run the tests \(a call waits for it\), for \d+ s\. It printed last:\n {2}ok 3\n/,
+    );
+    assert.match(said, /\n {2}&lt;\/notice>x+$/);
+    assert.ok(said.split("\n").every((l) => l.length < 320));
+    await s.commands.close();
+    await s.pass(0);
+    await run.result;
+  });
+
+  test("one that ends in that time gives its result as always", async (t) => {
+    const s = scene(t, () => [["shell", { command: "quick" }]]);
+    const run = s.agent.stream("test it");
+    await s.pass(0);
+    const quick = await s.started("quick");
+    run.send(say);
+    await s.pass(2_000);
+    quick.print("fine\n");
+    await quick.end(0);
+    await s.pass(0);
+    await run.result;
+    assert.match(s.results()[0], /^Exit code: 0\n\nstdout:\nfine/);
+    assert.deepEqual(s.commands.list(), []);
+  });
+
+  test("a look is answered at once", async (t) => {
+    const s = scene(
+      t,
+      () => [["shell", { command: "job", background: true }]],
+      (commands) => [["shell_output", { id: commands.list()[0].id, wait_seconds: 600 }]],
+    );
+    const run = s.agent.stream("test it");
+    await s.pass(0);
+    await s.started("job");
+    await s.pass(1_000);
+    assert.equal(s.results().length, 1);
+    run.send(say);
+    await s.pass(0);
+    assert.match(s.results()[1], /is running[\s\S]*No new output/);
+    await s.commands.close();
+    await s.pass(0);
+    await run.result;
+  });
+
+  test("one that came while the model wrote frees the next command, and none after it was read", async (t) => {
+    const s = scene(
+      t,
+      () => [["shell", { command: "one" }]],
+      () => [["shell", { command: "two" }]],
+    );
+    let run;
+    s.during[1] = () => run.send(say);
+    run = s.agent.stream("test it");
+    await s.pass(0);
+    await s.started("one");
+    await s.pass(3_000);
+    assert.match(s.results()[0], /^The user has written to you/);
+    await s.pass(0);
+    const two = await s.started("two");
+    await s.pass(10_000);
+    assert.equal(s.results().length, 1, "the message was read: this one is waited for");
+    await two.end(0);
+    await s.commands.close();
+    await s.pass(0);
+    await run.result;
+  });
+});
+
 describe("the start of a service", () => {
   /** Start one, and its call's result once it is there. */
   async function start(t, options) {

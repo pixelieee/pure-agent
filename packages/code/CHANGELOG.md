@@ -8,6 +8,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Added
 
+- A message to the running task no longer waits for the end of a shell command: after 3 seconds the command goes on in the background. An
+  answer at once (`/btw`, `aside`) knows which commands run and what they printed last.
 - Background commands, in an interactive session and over `--rpc`: the model can let a shell command go on while it does something else,
   and is told when it ends. `/shells` lists them and stops one; over `--rpc` there are `background_command` lines and the requests
   `background_commands` and `stop_background_command`. What they print is kept in `~/.pure/command-output/` for 7 days.

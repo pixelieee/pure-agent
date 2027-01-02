@@ -72,7 +72,7 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       if (background) commands.checkRoom();
       const c = commands.start({ command, service, ...(description ? { description } : {}) }, ctx.exec, background ? undefined : ctx.output);
       if (background) {
-        commands.move(c, timeout_seconds === undefined ? undefined : timeout_seconds * 1000);
+        commands.move(c, "asked", timeout_seconds === undefined ? undefined : timeout_seconds * 1000);
         if (!service) return goesOn(c.info(), "asked", "");
         await commands.untilStarted(c, ctx.signal);
         if (!c.ended) return goesOn(c.info(), "asked", c.take());
@@ -83,19 +83,12 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       const stop = () => void c.stop("task");
       if (ctx.signal.aborted) stop();
       ctx.signal.addEventListener("abort", stop, { once: true });
-      let timeIsUp = false;
-      const timer = setTimeout(
-        () => {
-          timeIsUp = true;
-          commands.move(c);
-        },
-        (timeout_seconds ?? WAIT_S) * 1000,
-      );
+      const timer = setTimeout(() => commands.move(c, "time"), (timeout_seconds ?? WAIT_S) * 1000);
       try {
-        await Promise.race([c.done, c.moved]);
-        if (!c.inBackground) return shellResult(c.result!);
+        const moved = await Promise.race([c.done, c.moved]);
+        if (!moved) return shellResult(c.result!);
         ctx.holdRest?.(notRun(c.spec.id));
-        return goesOn(c.info(), timeIsUp ? "time" : "user", c.take());
+        return goesOn(c.info(), moved, c.take());
       } finally {
         clearTimeout(timer);
         ctx.signal.removeEventListener("abort", stop);

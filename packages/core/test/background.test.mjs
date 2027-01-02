@@ -372,4 +372,11 @@ describe("joinBackgrounds", () => {
     assert.deepEqual(joinBackgrounds(says("a"), says("b")).remind(), { content: "a\n\nb", source: "background" });
     assert.equal(await joinBackgrounds().wait(new AbortController().signal), false);
   });
+
+  test("a message to the run is told to each that wants to know", () => {
+    const quiet = { take: () => undefined, wait: async () => false, stop: async () => {} };
+    let told = 0;
+    joinBackgrounds({ ...quiet, steered: () => void told++ }, quiet, { ...quiet, steered: () => void told++ }).steered();
+    assert.equal(told, 2);
+  });
 });

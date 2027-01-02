@@ -13,6 +13,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 - `ToolContext.holdRest()`: a tool that returns before its work is done keeps the later calls of the same turn that may change something from
   running. A shell command that goes to the background without the model having asked for it does so.
 - `Agent.end()` takes notices for the log.
+- `Background.steered()`, which may be left out: the run was sent a message. `BackgroundCommands` lets go of what its calls wait for
+  then, and its `progress()` says how far the commands are, for `Agent.aside`.
 - `foregroundTools()`: the same tools for a sub-agent or a fork, which has no background commands.
 - `joinBackgrounds()`: several kinds of background work as one.
 - `Background.remind()`, which may be left out: what the model is told after a compaction about the work that is going on.

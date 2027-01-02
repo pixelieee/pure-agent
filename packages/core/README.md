@@ -157,6 +157,8 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
 - At most 8 can be started at once. One that is no service is stopped after an hour, or after its `timeout_seconds`.
 - All of the output, up to 50 million characters for each command, is in a file in `dir`. Without `dir` there are no files.
 - `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
+- When the run is sent a message, a command that a call waits for goes to the background after 3 seconds, so that the model reads the
+  message soon and the command goes on. A look is answered at once.
 - After a compaction the model is told again what is running.
 - A sub-agent's commands run to their end, or are killed when their time is up, and it can't look at the others. A fork does not
   get the parent's `background`, and can start none in the background. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not

@@ -51,6 +51,34 @@ describe("--rpc", () => {
     await c.close();
   });
 
+  test("a message while a command runs: the quick answer knows how far it is, and the task reads the message while it goes on", async () => {
+    const cwd = tmp();
+    const bodies = [];
+    const aside = (b) => JSON.stringify(b.messages.at(-1)).includes("Give a quick first reply");
+    api.reply = (b) => {
+      bodies.push(b);
+      if (aside(b)) return { text: "The tests run." };
+      return b.messages.length > 1
+        ? { text: "ok" }
+        : { tool: { id: "t1", name: "shell", input: { command: until("go.txt"), description: "Run the tests" } } };
+    };
+    const c = await client(["-C", cwd, ...allow]);
+    c.send({ type: "prompt", content: "test it" });
+    await c.event("tool_output");
+    assert.equal((await c.ask({ type: "aside", content: "how far is it?", steer: true })).text, "The tests run.");
+    assert.match(
+      JSON.stringify(bodies.find(aside).messages.at(-1)),
+      /Commands that run now:.*Run the tests \(a call waits for it\).*up.*how far is it/,
+    );
+    const { output } = await c.event("tool_result");
+    assert.match(output, /^The user has written to you, so it goes on in the background as sh-\w{4}/);
+    assert.equal((await c.event("user")).steer, true);
+    fs.writeFileSync(path.join(cwd, "go.txt"), "");
+    assert.equal((await c.until((l) => l.type === "background_command" && l.endedAt)).exitCode, 3);
+    await c.event("done");
+    await c.close();
+  });
+
   test("a service outlasts its task; the client stops it, and only what is there", async () => {
     api.reply = (b) =>
       b.messages.length > 1 ? { text: "it runs" } : { tool: { id: "t1", name: "shell", input: { command: until("never"), service: true } } };

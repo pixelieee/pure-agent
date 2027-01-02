@@ -300,10 +300,13 @@ export class AgentSession {
   }
 
   /** Side questions to this session's agent. */
-  readonly side = new SideQuestions(() => {
-    if (!this.busy) this.fitAgent();
-    return this.agent;
-  });
+  readonly side = new SideQuestions(
+    () => {
+      if (!this.busy) this.fitAgent();
+      return this.agent;
+    },
+    () => this.commands?.progress(),
+  );
 
   /**
    * /compact: summarize the conversation so far and go on from the summary, the user's messages and its recent

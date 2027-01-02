@@ -60,6 +60,7 @@ export function newRuntime(setup: RunSetup): Runtime {
 export function deliver(input: Input, rt: Runtime): void {
   if (input.type === "steer") {
     rt.steers.push({ content: input.content, ...(input.by === undefined ? {} : { by: input.by }) });
+    rt.background()?.steered?.();
     rt.wake?.();
   } else if (input.type === "answer" && rt.questions.has(input.id)) {
     const q = rt.questions.get(input.id)!;

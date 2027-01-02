@@ -6,7 +6,9 @@ import { quoted } from "./words.js";
 
 const ID = "sh-[0-9a-z]{4}";
 /** The result of a call whose command went on without it. */
-const WENT_ON = new RegExp(`^(?:Running in the background|Not ended after|The user moved it to the background)[^\\n]*? as (${ID})[.,]`);
+const WENT_ON = new RegExp(
+  `^(?:Running in the background|Not ended after|The user moved it to the background|The user has written to you)[^\\n]*? as (${ID})[.,]`,
+);
 /** Where an end is told: a notice, or the answer of shell_output or shell_stop. */
 const ENDED = new RegExp(`^(?:The background command )?(${ID}) (?:ended|was stopped)`);
 const BEGINS =

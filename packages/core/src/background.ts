@@ -34,6 +34,8 @@ export interface Background {
    * `interrupted`: the user stopped the run, or the signal that it was given did. Otherwise, work that is meant to outlast a run (a server) may go on.
    */
   stop(end: { interrupted: boolean }): Promise<void>;
+  /** The run was sent a message, which it takes in before its next turn: whatever its calls wait for may go on beside it, so that the turn comes soon. */
+  steered?(): void;
   /** The conversation was just compacted: what the model has to know of what is going on, as the summary may not say it. */
   remind?(): BackgroundReport | undefined;
 }
@@ -80,6 +82,9 @@ export function joinBackgrounds(...parts: Background[]): Background {
     async stop(end) {
       const ends = await Promise.allSettled(parts.map(async (p) => p.stop(end)));
       for (const e of ends) if (e.status === "rejected") throw e.reason;
+    },
+    steered() {
+      for (const p of parts) p.steered?.();
     },
     remind() {
       const said = parts.flatMap((p) => p.remind?.() ?? []);
