@@ -102,6 +102,26 @@ describe("--rpc", () => {
     await c.close();
   });
 
+  test("the user has the command that the task waits for go on in the background", async () => {
+    const cwd = tmp();
+    const bodies = [];
+    api.reply = (b) => {
+      bodies.push(b);
+      return b.messages.length > 1 ? { text: "on" } : { tool: { id: "t1", name: "shell", input: { command: until("go.txt") } } };
+    };
+    const c = await client(["-C", cwd, ...allow]);
+    assert.equal((await c.ask({ type: "move_to_background" })).moved, 0);
+    c.send({ type: "prompt", content: "test it" });
+    await c.event("tool_output");
+    const reply = await c.ask({ type: "move_to_background" });
+    assert.deepEqual([reply.type, reply.moved], ["moved_to_background", 1]);
+    await c.event("waiting");
+    assert.match(JSON.stringify(bodies[1].messages.at(-1)), /The user moved it to the background after/);
+    fs.writeFileSync(path.join(cwd, "go.txt"), "");
+    assert.equal((await c.event("done")).stopReason, "end_turn");
+    await c.close();
+  });
+
   test("an interrupt with `keep`: the command that the task is at goes on, and the next task is told how it ended", async () => {
     const cwd = tmp();
     let asked = 0;

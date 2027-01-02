@@ -203,6 +203,7 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
 | `{"type":"background_commands"}` | `background_commands` | Yes |
+| `{"type":"move_to_background"}` | `moved_to_background` | Yes |
 | `{"type":"stop_background_command","id":"sh-7k2m"}` | `background_command` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
@@ -387,6 +388,8 @@ same `req`. The events of a task, and its failure, do not.
   conversation that run or have ended, oldest first, and the end of one that runs. Both show a command with the fields of the
   [`background_command`](#output) line. The reply to a stop comes when the command has ended, with what it started, and other messages
   are read meanwhile; for one that has ended already it comes at once and says how. The agent is told that the user stopped it.
+- **`move_to_background`.** The command that the task waits for goes on in the background, and the agent goes on at once, as with Ctrl+B in
+  the terminal. `moved` in the reply is how many commands that were: 0 when the task waits for none. A `background_command` line tells of each.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,
