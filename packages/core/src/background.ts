@@ -31,7 +31,7 @@ export interface Background {
    * gets them in the next run. A run that ends with a last turn (AgentOptions.limitNotices) asks before that turn, early
    * enough that the wait takes none of its time, and once more after it. The turn has the reports that came by then, and
    * is told when something had not stopped. An error thrown here is dropped: say what the user must know in a report.
-   * `interrupted`: the user stopped the run. Otherwise, work that is meant to outlast a run (a server) may go on.
+   * `interrupted`: the user stopped the run, or the signal that it was given did. Otherwise, work that is meant to outlast a run (a server) may go on.
    */
   stop(end: { interrupted: boolean }): Promise<void>;
   /** The conversation was just compacted: what the model has to know of what is going on, as the summary may not say it. */

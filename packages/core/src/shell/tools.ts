@@ -3,7 +3,7 @@
 import { SHELL_TEXT, shell, shellResult, type ShellInput } from "../tools/shell.js";
 import { ToolError, type Tool } from "../types.js";
 import type { BackgroundCommands } from "./background-commands.js";
-import { goesOn, look, stateOf } from "./words.js";
+import { goesOn, look, stopped } from "./words.js";
 
 /** How long a call waits for its command, unless it says so itself. */
 const WAIT_S = 120;
@@ -19,12 +19,15 @@ function notNested(depth?: number): void {
   if (depth) throw new ToolError("A sub-agent has no background commands.");
 }
 
+/** The tools that backgroundTools() made, each with what an agent without background commands has in its place. */
+const made = new WeakMap<Tool, Tool[]>();
+
 /**
  * `tools` for an agent without background commands: with the plain `shell`, which stops its command when the time is up. Give
- * these to a fork and to a sub-agent, as nothing would tell them of an end.
+ * these to a fork and to a sub-agent, as nothing would tell them of an end. Only the tools of a BackgroundCommands itself are
+ * replaced: one that you wrapped stays as it is, so wrap what this returns.
  */
-export const foregroundTools = (tools: readonly Tool[]): Tool[] =>
-  tools.flatMap((t) => (t.name === "shell_output" || t.name === "shell_stop" ? [] : [t.name === shell.name ? shell : t]));
+export const foregroundTools = (tools: readonly Tool[]): Tool[] => tools.flatMap((t) => made.get(t) ?? [t]);
 
 /** The three tools for one conversation's commands. */
 export function backgroundTools(commands: BackgroundCommands): Tool[] {
@@ -132,9 +135,12 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       const c = commands.find(id);
       await commands.stopCommand(id, "model");
       c.told = true;
-      const text = c.take();
-      return `${id} ${stateOf(c.info())}.${text ? `\n\nOutput since you last looked:\n${text}` : ""}`;
+      return stopped(c.info(), c.take());
     },
   };
+  made
+    .set(run as Tool, [shell])
+    .set(output as Tool, [])
+    .set(stop as Tool, []);
   return [run, output, stop];
 }

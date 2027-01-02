@@ -145,10 +145,13 @@ export class BackgroundCommands implements Background {
 
   /** The conversation is over: stop everything, services too, and forget it. A run that still waits for one of them goes on without a report. */
   async close(): Promise<void> {
-    const all = [...this.commands.values()];
-    for (const c of all) c.told = true;
-    await Promise.all(all.map((c) => c.stop("task")));
-    for (const c of all) this.commands.delete(c.spec.id);
+    // Again for what a run that had not stopped yet started meanwhile.
+    while (this.commands.size) {
+      const all = [...this.commands.values()];
+      for (const c of all) c.told = true;
+      await Promise.all(all.map((c) => c.stop("task")));
+      for (const c of all) this.commands.delete(c.spec.id);
+    }
   }
 
   // --- Background ---

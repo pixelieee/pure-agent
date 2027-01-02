@@ -59,7 +59,8 @@ export class Command {
   private readonly killer = new AbortController();
   private letGo!: () => void;
   private early?: OutputBuffer = new OutputBuffer(EARLY_MAX);
-  private unseen = new OutputBuffer(UNSEEN_MAX);
+  /** Twice what is shown of it, so that what is left out is cut once, in the middle of what is here. */
+  private unseen = new OutputBuffer(2 * UNSEEN_MAX);
   private tail = "";
   private printed = 0;
   private file?: OutputFile;
@@ -128,7 +129,7 @@ export class Command {
   /** What it printed since the last call; a long output without its middle. */
   take(): string {
     const { unseen } = this;
-    this.unseen = new OutputBuffer(UNSEEN_MAX);
+    this.unseen = new OutputBuffer(2 * UNSEEN_MAX);
     return truncate(String(unseen), UNSEEN_MAX, unseen.length);
   }
 

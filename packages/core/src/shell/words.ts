@@ -66,6 +66,12 @@ export function look(c: CommandInfo, output: string): string {
     .join("\n\n");
 }
 
+/** What shell_stop answers. */
+export const stopped = (c: CommandInfo, output: string): string =>
+  [`${c.id} ${stateOf(c)}.`, output && `Output since you last looked:\n${output}`, output && c.file && `All of its output: ${c.file}`]
+    .filter(Boolean)
+    .join("\n\n");
+
 /** The notice that a command has ended. */
 export function endNotice(command: Command): string {
   const c = command.info();

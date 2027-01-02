@@ -179,6 +179,11 @@ describe("a command in the background", () => {
     assert.deepEqual(foregroundTools([other, ...tools]), [other, shell]);
   });
 
+  test("a host's own tools of these names, and those it wrapped, stay as they are", () => {
+    const wrapped = new BackgroundCommands().tools.map((t) => ({ ...t, run: async () => "checked" }));
+    assert.deepEqual(foregroundTools(wrapped), wrapped);
+  });
+
   test("starting one asks as running a command does", () => {
     assert.equal(new BackgroundCommands().tools.find((t) => t.name === "shell").permission, "exec");
   });
@@ -287,6 +292,30 @@ describe("long output", () => {
       assert.match(s, /\[130000 characters omitted\]/);
     }
   });
+
+  test("what is left out is counted once, also of output that comes in small pieces", async () => {
+    for (const [pieces, size] of [
+      [40, 1_000],
+      [300, 1_111],
+    ]) {
+      const { exec, started } = stage();
+      const commands = new BackgroundCommands({ dir: () => path.join(dir, "pieces") });
+      const tool = calls(commands, exec);
+      const id = idIn(await tool("shell", { command: "tests", background: true }));
+      const run = await started("tests");
+      const print = () => {
+        for (let i = 0; i < pieces; i++) run.print("x".repeat(size));
+      };
+      print();
+      const look = await tool("shell_output", { id, wait_seconds: 0 });
+      print();
+      const stop = await tool("shell_stop", { id });
+      for (const s of [look, stop]) {
+        assert.deepEqual(s.match(/\d+ characters omitted/g), [`${pieces * size - 20_000} characters omitted`]);
+        assert.ok(s.endsWith(`All of its output: ${commands.list()[0].file}`), s.slice(-200));
+      }
+    }
+  });
 });
 
 describe("with a run", () => {
@@ -312,6 +341,33 @@ describe("with a run", () => {
     assert.equal(commands.list()[0].stoppedBy, "user");
     await agent.run("what happened?");
     assert.match(JSON.stringify(client.requests.at(-1).messages), /was stopped by the user/);
+  });
+
+  test("the time limit of a run stops its commands, but no service", async () => {
+    const { exec } = stage();
+    const commands = new BackgroundCommands();
+    const calls = [toolUse("a", "shell", { command: "serve", service: true }), toolUse("b", "shell", { command: "job", background: true })];
+    const client = fakeClient((n) => (n === 1 ? { content: calls, stop_reason: "tool_use" } : { content: [text("waits")] }));
+    const agent = new Agent({ client, executor: exec, tools: commands.tools, background: commands, timeout: 300 });
+    assert.equal((await agent.run("go")).stopReason, "timeout");
+    assert.deepEqual(
+      commands.list().map((c) => c.stoppedBy),
+      [undefined, "task"],
+    );
+    await commands.close();
+  });
+
+  test("close() also stops what is started while it stops the others", async () => {
+    const { exec, started } = stage();
+    let more;
+    const commands = new BackgroundCommands({
+      onChange: (c) => c.endedAt && (more ??= calls(commands, exec)("shell", { command: "late", service: true })),
+    });
+    await calls(commands, exec)("shell", { command: "serve", service: true });
+    await started("serve");
+    await commands.close();
+    assert.match(await more, /^Running in the background/);
+    assert.deepEqual(commands.list(), []);
   });
 
   test("close() while a run waits ends the run, and the ends are shown", async () => {
@@ -495,10 +551,10 @@ describe("its output", () => {
     const opened = t.mock.method(fs, "openSync");
     const { exec } = stage();
     const commands = new BackgroundCommands({ dir: () => path.join(dir, "private") });
+    t.after(() => commands.close()); // also when the test fails: a command's time limit would keep the process
     await calls(commands, exec)("shell", { command: "job", background: true });
     const [file, flags, mode] = opened.mock.calls[0].arguments;
     assert.deepEqual([file, flags, mode], [commands.list()[0].file, "wx", 0o600]);
-    await commands.close();
   });
 
   test("what looks like a notice's end in it stays text, and a long one is cut", async () => {
