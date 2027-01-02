@@ -159,6 +159,9 @@ test("who follows the output reads that line too", bash, async () => {
   const r = await exec.exec(`echo one; ${background()}`, { onOutput: (text) => (shown += text) });
   assert.equal(shown, r.stdout + r.stderr);
   assert.match(shown, /is still running/);
+  shown = "";
+  await exec.exec(`printf one; ${background()}`, { onOutput: (text) => (shown += text) });
+  assert.match(shown, /^one\n.*is still running/, "on a line of its own");
 });
 
 test("a command that leaves nothing behind says nothing about it", bash, async () => {

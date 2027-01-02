@@ -46,8 +46,11 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
     let done = false;
     const timers: NodeJS.Timeout[] = [];
 
+    /** What was shown last ended its line. */
+    let atStart = true;
     const show = (text: string) => {
       if (!text || !onOutput) return;
+      atStart = text.endsWith("\n");
       try {
         onOutput(text);
       } catch {
@@ -88,7 +91,7 @@ export function runCommand(program: string, args: string[], { cwd, env, timeoutM
       stderr.end();
       const err = String(stderr.kept);
       const said = note && err && !err.endsWith("\n") ? `\n${note}` : note;
-      show(said);
+      show(note && !atStart ? `\n${note}` : note);
       resolve({
         stdout: String(stdout.kept),
         stderr: err + said,

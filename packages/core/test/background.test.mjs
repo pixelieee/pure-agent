@@ -353,7 +353,10 @@ describe("joinBackgrounds", () => {
 
   test("an interrupt stops each of them, also when one fails to stop", async () => {
     const [a, b] = [work(), work()];
-    const failing = { ...a, wait: a.wait, take: a.take, stop: async () => Promise.reject(new Error("broke")) };
+    const broken = () => {
+      throw new Error("broke at once");
+    };
+    const failing = { ...a, wait: a.wait, take: a.take, stop: broken };
     const run = new Agent({ client: fakeClient(() => ({ content: [text("ok")] })), tools: [], background: joinBackgrounds(failing, b) }).stream("go");
     await b.isWaiting;
     run.send({ type: "interrupt" });

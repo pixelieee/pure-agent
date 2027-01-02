@@ -78,7 +78,7 @@ export function joinBackgrounds(...parts: Background[]): Background {
       }
     },
     async stop(end) {
-      const ends = await Promise.allSettled(parts.map((p) => p.stop(end)));
+      const ends = await Promise.allSettled(parts.map(async (p) => p.stop(end)));
       for (const e of ends) if (e.status === "rejected") throw e.reason;
     },
     remind() {

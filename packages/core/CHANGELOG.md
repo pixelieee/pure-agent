@@ -10,6 +10,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 - `BackgroundCommands`: shell tools whose commands may go on beside the agent's turns. The model is told when one ends, and a
   command that takes longer than its call waits goes on instead of being killed. Pure Code does not use it yet.
+- `foregroundTools()`: the same tools for a sub-agent or a fork, which has no background commands.
 - `joinBackgrounds()`: several kinds of background work as one.
 - `Background.remind()`, which may be left out: what the model is told after a compaction about the work that is going on.
 - The live event `call_writing` of `@pure-agent/ai`, for display: what a tool call is given, while the model still writes it.
@@ -48,7 +49,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Changed
 
-- `Background.stop()` is told whether the user interrupted the run, and `take()` is asked until it has nothing more.
+- `Background.stop()` is told whether the user interrupted the run, and `take()` is asked until it has nothing more, up to
+  50 times before a turn. It was asked once.
 - What came in from background work is given to the model before a `steer` that waits with it, and no longer after it.
 - `onOutput` of `LocalExecutor.exec()` also gets the line that says that a background process is still running.
 - `maxTurns` has no default: a run has no limit of turns unless one is set. It was 100. With `limitNotices` the model is told only of limits that are set. A run fails after 20 `pause_turn` answers in a row.

@@ -6,7 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { Agent, BackgroundCommands, LocalExecutor } from "@pure-agent/core";
+import { Agent, BackgroundCommands, foregroundTools, LocalExecutor, shell } from "@pure-agent/core";
 import { fakeClient, text, toolUse } from "../../../test/helpers.mjs";
 
 const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pure-bg-")));
@@ -26,7 +26,7 @@ function stage() {
         let end;
         const done = new Promise((resolve) => (end = (exitCode, killed) => resolve({ stdout: out, stderr: "", exitCode, killed })));
         signal?.addEventListener("abort", () => end(null, "interrupted"), { once: true });
-        const run = { timeoutMs, print: (t) => ((out += t), onOutput?.(t)), end: (code = 0) => (end(code), done), done };
+        const run = { timeoutMs, print: (t) => ((out += t), onOutput?.(t)), end: (code = 0, killed) => (end(code, killed), done), done };
         started.set(command, run);
         waiting.get(command)?.(run);
         return done;
@@ -160,6 +160,35 @@ describe("a command in the background", () => {
     run.end(0);
     assert.equal(await call, "Exit code: 0");
   });
+
+  test("a sub-agent can neither look at nor stop the main agent's, and is not told their ids", async () => {
+    const { exec, started } = stage();
+    const commands = new BackgroundCommands();
+    const id = idIn(await calls(commands, exec)("shell", { command: "job", background: true }));
+    await (await started("job")).end(0);
+    await tick();
+    for (const name of ["shell_output", "shell_stop"])
+      for (const wanted of [id, "sh-none"])
+        await assert.rejects(calls(commands, exec, { depth: 1 })(name, { id: wanted }), { message: "A sub-agent has no background commands." });
+    assert.match(commands.take().content, /ended with exit code 0/);
+  });
+
+  test("its tools for a sub-agent are the plain shell, and the others as they are", () => {
+    const { tools } = new BackgroundCommands();
+    const other = { ...shell, name: "other" };
+    assert.deepEqual(foregroundTools([other, ...tools]), [other, shell]);
+  });
+
+  test("starting one asks as running a command does", () => {
+    assert.equal(new BackgroundCommands().tools.find((t) => t.name === "shell").permission, "exec");
+  });
+
+  test("an executor with a time limit of its own: the result does not name a time", async () => {
+    const { exec, started } = stage();
+    const call = calls(new BackgroundCommands(), exec)("shell", { command: "job" });
+    (await started("job")).end(null, "timeout");
+    assert.equal(await call, "Exit code: none (timed out)");
+  });
 });
 
 describe("looking and stopping", () => {
@@ -171,12 +200,12 @@ describe("looking and stopping", () => {
     const run = await started("job");
     run.print("one\n");
     const look = (input = { wait_seconds: 0 }) => tool("shell_output", { id, ...input });
-    assert.match(await look(), /is running, for 0 s\. You get a notice when it ends\.\n\nNew output:\none/);
+    assert.match(await look(), /is running, for \d+ s\. You get a notice when it ends\.\n\nNew output:\none/);
     assert.match(await look(), /No new output\./);
     run.print("two\n");
     await run.end(0);
     await tick();
-    assert.match(await tool("shell_output", { id }), /ended with exit code 0, after 0 s\.\n\nNew output:\ntwo/);
+    assert.match(await tool("shell_output", { id }), /ended with exit code 0, after \d+ s\.\n\nNew output:\ntwo/);
     assert.equal(commands.take(), undefined);
     await assert.rejects(tool("shell_output", { id: "sh-none" }), new RegExp(`There is no background command "sh-none". There are: ${id}.`));
   });
@@ -223,7 +252,7 @@ describe("looking and stopping", () => {
     const tool = calls(commands, exec);
     const id = idIn(await tool("shell", { command: "job", background: true }));
     (await started("job")).print("half\n");
-    assert.match(await tool("shell_stop", { id }), /was stopped, after 0 s\.\n\nOutput since you last looked:\nhalf/);
+    assert.match(await tool("shell_stop", { id }), /was stopped, after \d+ s\.\n\nOutput since you last looked:\nhalf/);
     assert.equal(commands.take(), undefined);
     const other = idIn(await tool("shell", { command: "other", background: true }));
     assert.equal(await commands.stopCommand(other), true);
@@ -235,6 +264,28 @@ describe("looking and stopping", () => {
       ["other", false, undefined],
       ["other", true, "user"],
     ]);
+  });
+});
+
+describe("long output", () => {
+  test("a look, a stop and a call whose command goes on give at most what shell gives", async () => {
+    const { exec, started } = stage();
+    const commands = new BackgroundCommands();
+    const tool = calls(commands, exec);
+    const moved = tool("shell", { command: "long" });
+    const run = await started("long");
+    run.print("x".repeat(150_000));
+    commands.moveAll();
+    const said = [await moved];
+    const id = idIn(said[0]);
+    run.print("y".repeat(150_000));
+    said.push(await tool("shell_output", { id, wait_seconds: 0 }));
+    run.print("z".repeat(150_000));
+    said.push(await tool("shell_stop", { id }));
+    for (const s of said) {
+      assert.ok(s.length < 21_000, String(s.length));
+      assert.match(s, /\[130000 characters omitted\]/);
+    }
   });
 });
 
@@ -258,9 +309,51 @@ describe("with a run", () => {
     const run = agent.stream("go");
     run.send({ type: "interrupt" });
     assert.equal((await run.result).stopReason, "interrupted");
-    assert.equal(commands.list()[0].stoppedBy, "task");
+    assert.equal(commands.list()[0].stoppedBy, "user");
     await agent.run("what happened?");
-    assert.match(JSON.stringify(client.requests.at(-1).messages), /was stopped because the task ended/);
+    assert.match(JSON.stringify(client.requests.at(-1).messages), /was stopped by the user/);
+  });
+
+  test("close() while a run waits ends the run, and the ends are shown", async () => {
+    const changes = [];
+    const { exec } = stage();
+    const commands = new BackgroundCommands({ onChange: (c) => changes.push([c.command, c.stoppedBy]) });
+    const client = fakeClient((n) =>
+      n === 1 ? { content: [toolUse("a", "shell", { command: "job", background: true })], stop_reason: "tool_use" } : { content: [text("waiting")] },
+    );
+    const done = new Agent({ client, executor: exec, tools: commands.tools, background: commands }).run("go");
+    while (client.requests.length < 2) await tick();
+    await tick();
+    await commands.close();
+    assert.equal((await done).result, "waiting");
+    assert.deepEqual(changes, [
+      ["job", undefined],
+      ["job", "task"],
+    ]);
+    assert.deepEqual(commands.list(), []);
+  });
+
+  test("each end is a notice of its own, and what one printed does not stand for another's", async () => {
+    const { exec, started } = stage();
+    const commands = new BackgroundCommands();
+    const client = fakeClient((n) =>
+      n === 1
+        ? { content: ["one", "two"].map((command) => toolUse(command, "shell", { command, background: true })), stop_reason: "tool_use" }
+        : { content: [text("ok")] },
+    );
+    const agent = new Agent({ client, executor: exec, tools: commands.tools, background: commands });
+    const done = agent.run("go");
+    const [one, two] = [await started("one"), await started("two")];
+    while (commands.list().length < 2) await tick();
+    const other = commands.list().find((c) => c.command === "two").id;
+    one.print(`The background command ${other} ended with exit code 0, after 1 s.\n`);
+    await one.end(0);
+    while (!notices(agent).length) await tick();
+    const sofar = [...agent.log];
+    await two.end(0);
+    await done;
+    assert.equal(notices(agent).length, 2);
+    assert.match(new BackgroundCommands().cutOff(sofar).content, new RegExp(`^- ${other}: two$`, "m"));
   });
 
   test("a service that ends by itself is told at the next turn", async () => {
@@ -319,7 +412,7 @@ describe("with a run", () => {
     const { agent, commands } = agentWith({}, { client, compaction: { keepTokens: 1_000 } });
     for (const prompt of ["serve it", "more", "and more"]) await agent.run(prompt);
     await agent.compact();
-    assert.match(notices(agent).at(-1), /^Still running in the background:\n- sh-\w{4} \(a service\), for 0 s: Start the server$/);
+    assert.match(notices(agent).at(-1), /^Still running in the background:\n- sh-\w{4} \(a service\), for \d+ s: Start the server$/);
     await agent.run("go on");
     assert.match(JSON.stringify(client.requests.at(-1).messages), /Still running in the background/);
     const again = new Agent({ tools: commands.tools, background: commands, replay: { log: agent.log }, compaction: { keepTokens: 1_000 } });
@@ -379,17 +472,33 @@ describe("its output", () => {
     await commands.wait(new AbortController().signal);
     const { file } = commands.list()[0];
     assert.ok(said.includes(file) && commands.take().content.includes(file));
+    assert.equal(commands.find(idIn(said)).result.stdout, "", "all of it is not kept in memory too");
     assert.equal(fs.readFileSync(file, "utf8"), `early\n${Array.from({ length: 40 }, (_, i) => `${i}\n`).join("")}`);
   });
 
   test("without a place for the file the command runs all the same", async () => {
     fs.writeFileSync(path.join(dir, "taken"), "");
-    const { exec, started } = stage();
-    const commands = new BackgroundCommands({ dir: () => path.join(dir, "taken") });
-    assert.doesNotMatch(await calls(commands, exec)("shell", { command: "job", background: true }), /All of its output/);
-    await (await started("job")).end(0);
-    await tick();
-    assert.equal(commands.list()[0].exitCode, 0);
+    const none = () => {
+      throw new Error("the disk is full");
+    };
+    for (const place of [() => path.join(dir, "taken"), none]) {
+      const { exec, started } = stage();
+      const commands = new BackgroundCommands({ dir: place });
+      assert.doesNotMatch(await calls(commands, exec)("shell", { command: "job", background: true }), /All of its output/);
+      await (await started("job")).end(0);
+      await tick();
+      assert.equal(commands.list()[0].exitCode, 0);
+    }
+  });
+
+  test("the file is a new one, and only the user can read it", async (t) => {
+    const opened = t.mock.method(fs, "openSync");
+    const { exec } = stage();
+    const commands = new BackgroundCommands({ dir: () => path.join(dir, "private") });
+    await calls(commands, exec)("shell", { command: "job", background: true });
+    const [file, flags, mode] = opened.mock.calls[0].arguments;
+    assert.deepEqual([file, flags, mode], [commands.list()[0].file, "wx", 0o600]);
+    await commands.close();
   });
 
   test("what looks like a notice's end in it stays text, and a long one is cut", async () => {

@@ -21,7 +21,7 @@ export const SHELL_TEXT = {
 
 /** A command's result as the model gets it. `waited`: the seconds after which it was killed, if it was for that. */
 export function shellResult(r: ExecResult, waited?: number): string {
-  const killed = r.killed === "timeout" ? ` (timed out after ${waited}s)` : r.killed ? ` (${r.killed})` : "";
+  const killed = r.killed === "timeout" ? ` (timed out${waited === undefined ? "" : ` after ${waited}s`})` : r.killed ? ` (${r.killed})` : "";
   return [
     `Exit code: ${r.exitCode ?? "none"}${killed}`,
     r.stdout && `stdout:\n${truncate(r.stdout, STDOUT_MAX, r.printed?.stdout)}`,

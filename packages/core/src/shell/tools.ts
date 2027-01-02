@@ -14,6 +14,18 @@ type BackgroundInput = ShellInput & { background?: boolean; service?: boolean };
 
 const ID: Tool["inputSchema"] = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
 
+/** The commands are the main agent's: a sub-agent that looked at an end would take it away from it. */
+function notNested(depth?: number): void {
+  if (depth) throw new ToolError("A sub-agent has no background commands.");
+}
+
+/**
+ * `tools` for an agent without background commands: with the plain `shell`, which stops its command when the time is up. Give
+ * these to a fork and to a sub-agent, as nothing would tell them of an end.
+ */
+export const foregroundTools = (tools: readonly Tool[]): Tool[] =>
+  tools.flatMap((t) => (t.name === "shell_output" || t.name === "shell_stop" ? [] : [t.name === shell.name ? shell : t]));
+
 /** The three tools for one conversation's commands. */
 export function backgroundTools(commands: BackgroundCommands): Tool[] {
   const run: Tool<BackgroundInput> = {
@@ -73,8 +85,8 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
         (timeout_seconds ?? WAIT_S) * 1000,
       );
       try {
-        const r = await Promise.race([c.done, c.moved]);
-        return r ? shellResult(r) : goesOn(c.info(), timeIsUp ? "time" : "user", c.take());
+        await Promise.race([c.done, c.moved]);
+        return c.inBackground ? goesOn(c.info(), timeIsUp ? "time" : "user", c.take()) : shellResult(c.result!);
       } finally {
         clearTimeout(timer);
         ctx.signal.removeEventListener("abort", stop);
@@ -100,7 +112,8 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
       },
       required: ["id"],
     },
-    async run({ id, wait_seconds }, { signal }) {
+    async run({ id, wait_seconds }, { signal, depth }) {
+      notNested(depth);
       const c = commands.find(id);
       await commands.untilEnd(c, (wait_seconds ?? (c.spec.service ? 0 : LOOK_S)) * 1000, signal);
       if (c.ended) c.told = true;
@@ -114,7 +127,8 @@ export function backgroundTools(commands: BackgroundCommands): Tool[] {
     permission: "read",
     mayChange: true,
     inputSchema: ID,
-    async run({ id }) {
+    async run({ id }, { depth }) {
+      notNested(depth);
       const c = commands.find(id);
       await commands.stopCommand(id, "model");
       c.told = true;

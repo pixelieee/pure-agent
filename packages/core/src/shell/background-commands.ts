@@ -47,7 +47,10 @@ export class BackgroundCommands implements Background {
     return this.background().map((c) => c.info());
   }
 
-  /** Start a command in the foreground. `onOutput` gets what it prints while it is there. */
+  /**
+   * Start a command in the foreground. `onOutput` gets what it prints while it is there.
+   * @internal For the tools, as are checkRoom(), move(), untilEnd() and find().
+   */
   start(spec: Omit<CommandSpec, "id">, exec: Executor, onOutput?: (text: string) => void): Command {
     const c = new Command({ ...spec, id: this.newId() }, exec, onOutput);
     this.commands.set(c.spec.id, c);
@@ -55,21 +58,36 @@ export class BackgroundCommands implements Background {
     return c;
   }
 
-  /** Throws a ToolError when as many commands run in the background as may. */
+  /**
+   * Throws a ToolError when as many commands run in the background as may.
+   * @internal
+   */
   checkRoom(): void {
     const running = this.background().filter((c) => !c.ended);
     if (running.length < MAX_RUNNING) return;
     throw new ToolError(`${MAX_RUNNING} commands run in the background, and that is the most at once: ${running.map((c) => c.spec.id).join(", ")}.`);
   }
 
-  /** Let a command go on without the call that started it, for `limitMs` at most. */
+  /**
+   * Let a command go on without the call that started it, for `limitMs` at most.
+   * @internal
+   */
   move(c: Command, limitMs = LIMIT_MS): void {
     if (c.ended || c.inBackground) return;
-    c.toBackground({ dir: this.options.dir?.(), ...(c.spec.service ? {} : { limitMs }) });
+    let dir: string | undefined;
+    try {
+      dir = this.options.dir?.();
+    } catch {
+      // No place for a file: the command goes on without one.
+    }
+    c.toBackground({ dir, ...(c.spec.service ? {} : { limitMs }) });
     this.changed(c);
   }
 
-  /** Wait for the end of a command, for `ms` at most. Settles sooner when `signal` aborts or moveAll() is called. */
+  /**
+   * Wait for the end of a command, for `ms` at most. Settles sooner when `signal` aborts or moveAll() is called.
+   * @internal
+   */
   async untilEnd(c: Command, ms: number, signal: AbortSignal): Promise<void> {
     if (c.ended || ms <= 0 || signal.aborted) return;
     let timer: NodeJS.Timeout | undefined;
@@ -97,7 +115,10 @@ export class BackgroundCommands implements Background {
     return waited.length;
   }
 
-  /** A command of the background by its id, or a ToolError that names those there are. */
+  /**
+   * A command of the background by its id, or a ToolError that names those there are.
+   * @internal
+   */
   find(id: string): Command {
     const c = this.commands.get(id);
     if (c?.inBackground) return c;
@@ -122,11 +143,12 @@ export class BackgroundCommands implements Background {
     return content === undefined ? undefined : { content, source: SOURCE };
   }
 
-  /** The conversation is over: stop everything, services too, and forget it. */
+  /** The conversation is over: stop everything, services too, and forget it. A run that still waits for one of them goes on without a report. */
   async close(): Promise<void> {
     const all = [...this.commands.values()];
-    this.commands.clear();
+    for (const c of all) c.told = true;
     await Promise.all(all.map((c) => c.stop("task")));
+    for (const c of all) this.commands.delete(c.spec.id);
   }
 
   // --- Background ---
@@ -135,11 +157,12 @@ export class BackgroundCommands implements Background {
     return this.background().some((c) => !c.ended && !c.spec.service);
   }
 
+  /** One report for each command: what one printed can't pass for the end of another. */
   take(): BackgroundReport | undefined {
-    const ended = this.background().filter((c) => c.ended && !c.told);
-    if (!ended.length) return undefined;
-    for (const c of ended) c.told = true;
-    return { content: ended.map(endNotice).join("\n\n"), source: SOURCE };
+    const c = this.background().find((b) => b.ended && !b.told);
+    if (!c) return undefined;
+    c.told = true;
+    return { content: endNotice(c), source: SOURCE };
   }
 
   async wait(signal: AbortSignal): Promise<boolean> {
@@ -154,7 +177,7 @@ export class BackgroundCommands implements Background {
 
   async stop({ interrupted = false }: { interrupted?: boolean } = {}): Promise<void> {
     const ending = this.background().filter((c) => !c.ended && (interrupted || !c.spec.service));
-    await Promise.all(ending.map((c) => c.stop("task")));
+    await Promise.all(ending.map((c) => c.stop(interrupted ? "user" : "task")));
   }
 
   // ---

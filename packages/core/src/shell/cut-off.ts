@@ -7,7 +7,7 @@ const ID = "sh-[0-9a-z]{4}";
 /** The result of a call whose command went on without it. */
 const WENT_ON = new RegExp(`^(?:Running in the background|Not ended after|The user moved it to the background)[^\\n]*? as (${ID})[.,]`);
 /** Where an end is told: a notice, or the answer of shell_output or shell_stop. */
-const ENDED = new RegExp(`^(?:The background command )?(${ID}) (?:ended|was stopped)`, "gm");
+const ENDED = new RegExp(`^(?:The background command )?(${ID}) (?:ended|was stopped)`);
 const BEGINS = "The conversation was closed while these background commands were running, so how they ended is not known:";
 
 /** What to tell the model of such commands; undefined when there are none. `known`: those that this process has itself. */
@@ -32,8 +32,9 @@ export function cutOff(log: readonly LogEvent[], known: (id: string) => boolean)
     } else if ((e.type === "notice" && e.source === "shell") || (e.type === "tool_result" && /^shell_(?:output|stop)$/.test(e.name))) {
       const text = e.type === "notice" ? e.content : outputText(e.output);
       if (text.startsWith(BEGINS)) for (const id of text.match(new RegExp(`(?<=^- )${ID}`, "gm")) ?? []) open.delete(id);
-      // What a command printed is in there too, so it could name another one: that one is then left out here, and no more.
-      for (const [, id] of text.matchAll(ENDED)) open.delete(id!);
+      // Only how the text begins: after that comes what the command printed.
+      const ended = ENDED.exec(text)?.[1];
+      if (ended) open.delete(ended);
     }
   }
   const lines = [...open].flatMap(([id, what]) => (known(id) ? [] : [`- ${id}${what ? `: ${what}` : ""}`]));

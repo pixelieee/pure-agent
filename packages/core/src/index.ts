@@ -42,6 +42,7 @@ export { formatSkills, skillBody, skillBudgetChars, skillText, skillTool, type S
 export { findProgram, pathOnlyEnv, type ProgramOptions, resolveProgram } from "./programs.js";
 export { BackgroundCommands, type BackgroundCommandsOptions } from "./shell/background-commands.js";
 export type { CommandInfo, StoppedBy } from "./shell/command.js";
+export { foregroundTools } from "./shell/tools.js";
 export * from "./tools/index.js";
 export { globMatcher, matchesGlob } from "./tools/glob-match.js";
 export { pathOf, relPath, truncate, walk, type WalkSkips } from "./tools/util.js";

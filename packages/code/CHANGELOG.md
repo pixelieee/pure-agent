@@ -135,6 +135,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- What swarm workers report is given to the model before a message of yours that waits with it, and no longer after it.
+- Where the output of a shell command is shown as it comes, the line that says that a background process is still running is there too.
 - Skill frontmatter flags (`disable-model-invocation`, `user-invocable`) now accept only `true`/`false`, `yes`/`no` or `on`/`off`
   (case-insensitive): a skill with another value such as `1`, `y`, `null` or nothing is skipped with a warning. Double-quoted
   frontmatter strings in skills and agents decode JSON escapes (falling back to `\"` and `\n`), and indented continuation lines

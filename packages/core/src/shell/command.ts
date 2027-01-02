@@ -1,6 +1,7 @@
 // One shell command that may outlive the call that started it: its state, its output, and how it ends.
 import { endOf } from "../cut.js";
 import { OutputBuffer } from "../output-buffer.js";
+import { truncate } from "../tools/util.js";
 import type { ExecResult, Executor } from "../types.js";
 import { OutputFile } from "./output-file.js";
 
@@ -44,13 +45,14 @@ export interface CommandSpec {
 /** A command from its start on. It begins in the foreground; toBackground() lets go of it. */
 export class Command {
   readonly startedAt = Date.now();
-  /** Resolves with the result once it has ended and its file is written; never rejects. */
-  readonly done: Promise<ExecResult>;
+  /** Resolves once it has ended and its file is written; never rejects. */
+  readonly done: Promise<void>;
   /** Resolves when it goes to the background. */
   readonly moved: Promise<void>;
   /** The model knows that it has ended. */
   told = false;
   inBackground = false;
+  /** Once it has ended. Without the output when that was in the background: what is kept of it is in take() and last(). */
   result?: ExecResult;
   endedAt?: number;
   private stopping?: StoppedBy;
@@ -73,7 +75,7 @@ export class Command {
     this.done = this.run(exec);
   }
 
-  private async run(exec: Executor): Promise<ExecResult> {
+  private async run(exec: Executor): Promise<void> {
     let r: ExecResult;
     try {
       r = await exec.exec(this.spec.command, { signal: this.killer.signal, onOutput: (text) => this.add(text) });
@@ -84,9 +86,8 @@ export class Command {
     // A shell that did not start has printed nothing: the result says why.
     if (!this.printed) this.add(r.stdout + r.stderr);
     this.endedAt = Date.now();
-    await this.file?.close();
-    this.result = r;
-    return r;
+    if (this.file) await this.file.close();
+    this.result = this.inBackground ? { stdout: "", stderr: "", exitCode: r.exitCode, killed: r.killed } : r;
   }
 
   private add(text: string): void {
@@ -126,9 +127,9 @@ export class Command {
 
   /** What it printed since the last call; a long output without its middle. */
   take(): string {
-    const text = String(this.unseen);
+    const { unseen } = this;
     this.unseen = new OutputBuffer(UNSEEN_MAX);
-    return text;
+    return truncate(String(unseen), UNSEEN_MAX, unseen.length);
   }
 
   /** The last `lines` lines it printed, and whether that is all of them. */

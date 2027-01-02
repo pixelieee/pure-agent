@@ -169,10 +169,10 @@ export class Loop {
         const submit = rt.nested ? { records: [] } : await rt.fire({ event: "UserPromptSubmit", prompt: content, steer: true }, { id: steerId() });
         // Interrupted meanwhile: it was not taken, and the app may send it again.
         if (rt.signal.aborted) break;
+        // What came in beside the run goes first: the user's words are the last that the model reads, so they are not lost in it.
+        if (!submit.block) this.host.logNews(rt);
         rt.steers.shift();
         if (!submit.block) {
-          // What came in beside the run goes first: the user's words are the last that the model reads, so they are not lost in it.
-          this.host.logNews(rt);
           rt.record({ type: "user", content, steer: true, ...(by === undefined ? {} : { by }) });
           took = true;
         }
