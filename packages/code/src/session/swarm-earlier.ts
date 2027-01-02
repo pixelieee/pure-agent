@@ -1,6 +1,7 @@
 // What the lead is told of the workers that a conversation had before, when it goes on with a swarm: how far each came,
 // as its own saved conversation says, and the last message of those whose report never reached the lead.
 import type { LogEvent } from "@pure-agent/core";
+import { quotedString } from "../common/quoted.js";
 import type { Work } from "./swarm-queue.js";
 import { ChangedFiles, failedWith, timesTold, workerReport } from "./swarm-report.js";
 import { replay } from "./store.js";
@@ -97,6 +98,8 @@ export interface EarlierWorker {
   tasks: number;
   /** The last task whose report is in the lead's log, as far as that was noted. */
   reported?: number;
+  /** Its own worktree, when that is there: the whole of it, and its directory in it. */
+  tree?: { dir: string; cwd: string };
   /** Its conversation; `cut` when the end of it is missing. Throws when it can't be read. */
   read(): { log: readonly LogEvent[]; cut: boolean };
 }
@@ -113,7 +116,8 @@ function ending(state: EarlierWorker["state"], task: PastTask | undefined): stri
 /** One worker, for the lead with the log `lead`. A damaged log is no reason to keep the conversation from going on. */
 function line(w: EarlierWorker, lead: readonly LogEvent[], cwd?: string): string {
   try {
-    return cameSoFar(w, lead, cwd);
+    const where = w.tree ? ` It has its own worktree, ${quotedString(w.tree.dir, 1_000)}: what it changed is there.` : "";
+    return cameSoFar(w, lead, w.tree?.cwd ?? cwd) + where;
   } catch {
     return `Worker ${w.name} ${ending(w.state, undefined)}. Its conversation can't be read: what it did is not known.`;
   }

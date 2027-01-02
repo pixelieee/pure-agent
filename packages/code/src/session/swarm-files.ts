@@ -30,6 +30,8 @@ export interface WorkerInfo extends Partial<Doing> {
   state: "queued" | "working" | "done" | "stopped" | "failed";
   /** Those whose work it builds on. */
   after?: string[];
+  /** Its own copy of the repository, when it does not work in the lead's directory. It may be gone: see swarm-worktree.ts. */
+  worktree?: string;
   /** When its last task began, in ms since 1970. 0 for one that never began, or that an earlier version kept. */
   began: number;
   /** When that task ended; unset while it works. */
@@ -48,6 +50,8 @@ export interface Saved extends Omit<WorkerInfo, keyof Doing> {
   reported?: number;
   /** It came to a limit before its task was done, though it is "done", and the lead has not written to it since. */
   unfinished?: boolean;
+  /** The commit that its worktree was made from. */
+  base?: string;
 }
 
 /** For the user: the conversation of the worker `name` did not come along to the session's new folder. */
@@ -148,11 +152,29 @@ export class WorkerFiles {
     turns,
     usage,
     earlier,
+    worktree,
+    base,
   }: Saved & { earlier?: Saved["state"] }): void {
     try {
       this.check(name);
       const kept = state === "queued" ? (earlier ?? state) : state;
-      const saved: Saved = { name, role, roleFile, title, after, state: kept, began, ended, tasks, reported, unfinished, turns, usage };
+      const saved: Saved = {
+        name,
+        role,
+        roleFile,
+        title,
+        after,
+        state: kept,
+        began,
+        ended,
+        tasks,
+        reported,
+        unfinished,
+        turns,
+        usage,
+        worktree,
+        base,
+      };
       this.write(this.file(name, "json"), `${JSON.stringify(saved)}\n`);
     } catch {
       // Its log is what matters; without this file only a later session does not know the worker.
@@ -206,6 +228,8 @@ export class WorkerFiles {
         tasks,
         ...(Number(s.reported) ? { reported: Number(s.reported) } : {}),
         ...(s.unfinished === true && s.state === "done" ? { unfinished: true } : {}),
+        ...(typeof s.worktree === "string" && path.isAbsolute(s.worktree) ? { worktree: path.normalize(s.worktree) } : {}),
+        ...(typeof s.base === "string" && /^[0-9a-f]{40,64}$/.test(s.base) ? { base: s.base } : {}),
         turns: Number(s.turns) || 0,
         usage,
       };

@@ -81,7 +81,8 @@ packages/code/src/
 │                     stands for a project), project-name.ts (what its folder under ~/.pure is called),
 │                     secret-text.ts (whether a text holds a key or a password)
 ├─ config/            settings.ts (settings files; flags > env > project > user), credentials.ts,
-│                     worker-trust.ts (what a swarm's workers run without a saved approval),
+│                     worker-trust.ts (what a swarm's workers run without a saved approval), worktree-setup.ts
+│                     (the project's settings in a worker's own copy),
 │                     endpoint.ts, providers.ts (picking a provider), configure-provider.ts (setting one up),
 │                     remove-provider.ts (forgetting one),
 │                     hooks.ts, hook-scripts.ts (the files a hook names), hook-file.ts (changing the user's
@@ -107,7 +108,8 @@ packages/code/src/
 │                     (the workers and their limits), swarm-mode.ts (turning it on and off), worker.ts (one
 │                     worker process), swarm-tools.ts (the lead's tools), swarm-files.ts (the workers on disk),
 │                     swarm-report.ts and swarm-earlier.ts (what the lead is told of a worker),
-│                     swarm-told.ts (which reports the lead's saved log has), swarm-wake.ts (waiting for one),
+│                     swarm-worktree.ts (a worker's own copy of the
+│                     repository), swarm-told.ts (which reports the lead's saved log has), swarm-wake.ts (waiting for one),
 │                     worker-activity.ts (what a worker does now, and when it is silent for long)
 ├─ commands/          one file per slash command, index.ts (the registry), parse.ts (matching,
 │                     completion, parsing a line), types.ts, shared.ts, format.ts

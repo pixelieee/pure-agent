@@ -293,9 +293,10 @@ export type LiveEvent =
   | { type: "compaction_paused"; reason: "breaker" | "refill" }
   /**
    * A sub-agent started (asTool()); its own events follow under `path`. `role`: what kind of agent it is, the tool's name.
-   * `after`: the agents of a swarm whose work it builds on.
+   * `after`: the agents of a swarm whose work it builds on. `worktree`: its own copy of the repository, where it works: paths in
+   * its events are in there.
    */
-  | { type: "subagent_start"; path: string; depth: number; role: string; title?: string; after?: string[] }
+  | { type: "subagent_start"; path: string; depth: number; role: string; title?: string; after?: string[]; worktree?: string }
   /**
    * An agent of a swarm waits to start: for those named in `after`, which have to be done first, or for room. Its
    * `subagent_start` follows, or a `subagent_end` when it will not start.

@@ -5,6 +5,7 @@ import type { Saved, WorkerFiles, WorkerInfo } from "./swarm-files.js";
 import type { Waiting, Work } from "./swarm-queue.js";
 import { ChangedFiles } from "./swarm-report.js";
 import { Activity } from "./worker-activity.js";
+import type { Worktree } from "./swarm-worktree.js";
 import type { WorkerProcess } from "./worker.js";
 
 /** A worker as its swarm has it. */
@@ -44,6 +45,8 @@ export interface Worker extends Saved {
   earlier?: WorkerInfo["state"];
   /** What its tasks before the last one came to, while another worker waits for it. */
   works: (Work | undefined)[];
+  /** Its own copy of the repository, if it has one. */
+  tree?: Worktree;
   /** What its role adds to its system prompt; unset before its first process. */
   brief?: { text?: string };
   /** What it said last in this process, and in which of its tasks. */
@@ -61,15 +64,16 @@ export const add = (to: Usage, u: Usage) => {
 /** What counts against the swarm's limit. */
 export const cost = (u: Usage): number => u.inputTokens + u.cacheWriteTokens + u.outputTokens;
 
-/** A worker that does nothing yet, in the directory `cwd`. */
-export const newWorker = (info: Saved, cwd?: string): Worker => ({
+/** A worker that does nothing yet, in the directory `cwd`, or in its own copy `tree`. */
+export const newWorker = (info: Saved, cwd?: string, tree?: Worktree): Worker => ({
   ...info,
+  ...(tree ? { tree, worktree: tree.dir } : {}),
   failures: 0,
   prefix: "",
   now: { turns: 0, usage: zero() },
   told: [],
   works: [],
-  changed: new ChangedFiles(cwd),
+  changed: new ChangedFiles(tree?.cwd ?? cwd),
   activity: new Activity(),
   sign: 0,
   deciding: new Set(),
@@ -77,7 +81,7 @@ export const newWorker = (info: Saved, cwd?: string): Worker => ({
 });
 
 /** A worker as others see it, with the task it is on. */
-export function infoOf({ name, role, title, state, began, ended, activity, tasks, turns, usage, now, after }: Worker): WorkerInfo {
+export function infoOf({ name, role, title, state, began, ended, activity, tasks, turns, usage, now, after, worktree }: Worker): WorkerInfo {
   const all = { ...usage };
   add(all, now.usage);
   const working = state === "working";
@@ -87,6 +91,7 @@ export function infoOf({ name, role, title, state, began, ended, activity, tasks
     ...(title ? { title } : {}),
     state,
     ...(after?.length ? { after: [...after] } : {}),
+    ...(worktree ? { worktree } : {}),
     began,
     ...(ended !== undefined && !working && state !== "queued" ? { ended } : {}),
     ...(working ? activity.now() : {}),

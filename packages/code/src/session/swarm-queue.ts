@@ -1,6 +1,7 @@
 // The workers of a swarm that wait: for those whose work theirs builds on (`after`), or for room. Each starts by itself
 // when its turn comes, with the last messages of those before it. When one of them comes to nothing, it does not start.
 import { plural } from "../common/plural.js";
+import { quotedString } from "../common/quoted.js";
 import type { WorkerInfo } from "./swarm-files.js";
 import { type ChangedFiles, messageForWorker } from "./swarm-report.js";
 
@@ -25,6 +26,8 @@ export interface Work {
   changed: ChangedFiles;
   /** How it came to nothing, if it did. */
   how?: string;
+  /** Its own worktree, where its files are. */
+  worktree?: string;
 }
 
 /** What a worker came to so far. "unfinished": it came to a limit. */
@@ -57,7 +60,10 @@ function fairShare(lengths: readonly number[], total: number): number {
 
 function came(name: string, w: Work | undefined, max: number): string {
   if (!w) return "The conversation can't be read: what was said and changed is not known.";
-  return `${w.how ? `This one ${w.how}. ` : ""}${w.changed}${w.text ? ` ${messageForWorker(name, w.text, max)}` : ""}`;
+  const where = w.worktree
+    ? ` It worked in its own worktree, ${quotedString(w.worktree, 1_000)}: what it changed is there, and here only if it was merged.`
+    : "";
+  return `${w.how ? `This one ${w.how}. ` : ""}${w.changed}${where}${w.text ? ` ${messageForWorker(name, w.text, max)}` : ""}`;
 }
 
 /** A worker that others build on, and what its tasks came to. */

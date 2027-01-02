@@ -2,7 +2,7 @@
 // task, saves the log and exits. The swarm (swarm.ts) starts one per task, so a follow-up is a new process on the
 // same log. Everything read from the child is checked here.
 import { spawn } from "node:child_process";
-import type { ChildStop, Envelope, Usage, UsageOrigin } from "@pure-agent/core";
+import { addUsage, type ChildStop, type Envelope, type Usage, type UsageOrigin, usageOf } from "@pure-agent/core";
 import { jsonLine, readLines } from "../common/json-lines.js";
 import { refusesPrompt, settlesSteer } from "../common/steers.js";
 
@@ -33,6 +33,8 @@ export interface WorkerEnd {
   started: boolean;
   /** It read a message of the lead while it worked. */
   heardLead: boolean;
+  /** What is in its own worktree, when it has one, in the words for the lead. */
+  worktree?: string;
 }
 
 export interface WorkerProcess {
@@ -142,14 +144,10 @@ export function startWorker(o: WorkerStart): WorkerProcess {
       } else if (refusesPrompt(e)) {
         taskRefused = true;
       } else if (e.type === "model_response") {
-        const u = e.message.usage;
         turns++;
         last = originOf(e);
         said = e.message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") || said;
-        spent.inputTokens += u.input_tokens;
-        spent.outputTokens += u.output_tokens;
-        spent.cacheReadTokens += u.cache_read_input_tokens ?? 0;
-        spent.cacheWriteTokens += u.cache_creation_input_tokens ?? 0;
+        addUsage(usageOf(e.message), spent);
       } else if (e.type === "done") {
         done = { stop: e.stopReason, text: e.result, turns: e.turns, usage: e.usage };
         child.stdin.end(); // it saves its log and exits

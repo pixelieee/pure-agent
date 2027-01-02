@@ -2,6 +2,7 @@
 import type { Tool, ToolCall } from "@pure-agent/core";
 import type { AgentDef } from "./agents.js";
 import type { PastWorkers } from "./swarm-earlier.js";
+import type { Worktrees } from "./swarm-worktree.js";
 import type { WorkerStart } from "./worker.js";
 
 export const SWARM_DEFAULTS = { workers: 4 } as const;
@@ -32,8 +33,10 @@ export interface SwarmOptions {
   offered(): readonly AgentDef[];
   /** The roles as they are now: a worker starts each of its tasks with its own role as it is then. */
   roles(): readonly AgentDef[];
-  /** The process for a worker's task: `file` is its session log, `prompt` a file with its role's text. */
-  launch(role: AgentDef, file: string, prompt?: string): Omit<WorkerStart, "task" | "onEvent">;
+  /** For workers that get their own copy of the repository. Default: none can. */
+  worktrees?: Worktrees;
+  /** The process for a worker's task: `file` is its session log, `prompt` a file with its role's text, `cwd` its directory in its own copy. */
+  launch(role: AgentDef, file: string, prompt?: string, cwd?: string): Omit<WorkerStart, "task" | "onEvent">;
   gate: SwarmGate;
   /** Workers busy at once; one more waits for room. Default 4. */
   workers?: number;

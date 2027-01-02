@@ -1,0 +1,38 @@
+// git as pure itself runs it: with fixed settings, so that neither the user's taste nor the repository changes what it does.
+import { execFile } from "node:child_process";
+import { resolveProgram } from "@pure-agent/core";
+
+const SET = [
+  "core.quotepath=off",
+  "diff.noprefix=false",
+  "color.ui=false",
+  "core.fsmonitor=false",
+  "core.hooksPath=/dev/null",
+  "log.showSignature=false",
+  "diff.submodule=short", // else a diff by the settings of the submodule
+];
+const FIXED = ["--no-pager", ...SET.flatMap((s) => ["-c", s])];
+
+/**
+ * What git prints for `args` in `cwd`: a diff driver, colour or pager doesn't change the text, and reading a change starts no
+ * file monitor, hook or signature check that the repository sets up. Nor does it fetch what a partial clone lacks, by a program
+ * of the repository's choice. Rejects with what git said, and its exit code in `code` ("ENOENT": there is no git).
+ */
+export function git(cwd: string, args: readonly string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      resolveProgram("git"),
+      [...FIXED, ...args],
+      {
+        cwd,
+        env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" }, // the second for a git before 2.45
+        maxBuffer: 256 * 1024 * 1024,
+        encoding: "utf8",
+        windowsHide: true,
+      },
+      (err, stdout, stderr) =>
+        err ? reject(Object.assign(new Error(String(stderr || err.message).trim()), { code: (err as { code?: unknown }).code })) : resolve(stdout),
+    );
+    child.stdin?.end();
+  });
+}
