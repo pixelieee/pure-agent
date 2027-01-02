@@ -9,7 +9,7 @@ session. Key bindings cannot be changed yet.
 |---|---|---|
 | Enter | Send | Send it to the running task: the model gets it at the next step, and the task goes on |
 | Enter twice | Send | Interrupt and send: the second Enter, on the empty input, stops the task and sends at once what still waits. Commands in the background go on. When the task has the message already, it does nothing |
-| Ctrl+Enter | Send | Queue the message: it is sent as the next task, after this one |
+| Ctrl+Enter | Send | Queue the message: it is sent when the agent has nothing left to do, as the next task or while this one only waits |
 | Esc | Twice on a non-empty input: clear it | Stop the task. What you typed stays; Enter then sends it as the next task |
 | Ctrl+B | Move the cursor one character left | Move the shell command that the task waits for to the [background](permissions-and-security.md#background-commands): the model goes on, and is told when the command ends. With no such command: move the cursor |
 | Ctrl+C | Clear the input; on an empty input, twice within 2 s: quit | Stop the task |
@@ -18,7 +18,7 @@ session. Key bindings cannot be changed yet.
 
 A message for the running task is delivered when the current model step ends, with its tool calls, before the next one starts.
 A line that runs a [skill](skills.md), `/skill:<name>`, goes the same way, with the skill's instructions.
-A queued message waits for the whole task. `"enterWhileRunning": "queue"` in `~/.pure/config.json`
+A queued message waits for the whole task, but not while the task only waits for background commands or workers: then it goes to the model at once. `"enterWhileRunning": "queue"` in `~/.pure/config.json`
 ([configuration](configuration.md)) swaps the two: Enter queues, and Ctrl+Enter sends to the task. To stop the task and send something else instead, type it and press Enter twice (or Esc,
 then Enter). There is no Alt+Enter key: Windows Terminal uses it for full screen. When the task ends, queued messages, and others it did not take, are sent together
 as one new task; a skill among them is a task of its own, in its turn. Then Esc stops one task and the next one starts; Up takes the last

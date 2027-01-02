@@ -231,12 +231,12 @@ You can keep typing. What Enter does depends on the key:
 |---|---|
 | Enter | Send the message to the running task: the model gets it at the next step |
 | Enter twice | Interrupt and send: the second Enter, on the empty input, stops the task and sends now what still waits |
-| Ctrl+Enter | Queue: the message is sent as the next task, after this one ends |
+| Ctrl+Enter | Queue: the message is sent when the agent has nothing left to do: as the next task, or in this one while it only waits for workers or background commands |
 | Ctrl+B | While the task waits for a shell command: move the command to the [background](permissions-and-security.md#background-commands), and the model goes on |
 | Esc | Stop the task; what you typed stays, and Enter then sends it as the next task |
 | Up | On an empty input: take the last queued message back to edit |
 
-The setting `enterWhileRunning` ([configuration](configuration.md)) swaps Enter and Ctrl+Enter. Messages that wait show above the input, as `goes to the task at its next step (enter stops it and sends now):` or `queued · after this task (enter sends now · ↑ edits):`; after the second Enter, as `sending now · stopping the task:`. While the agent only waits for its [workers](subagents.md#swarm-mode) or for background commands, they show as `goes to the agent now:` or `queued · after this task (enter stops what it waits for and sends now · ↑ edits):`. Up on an
+The setting `enterWhileRunning` ([configuration](configuration.md)) swaps Enter and Ctrl+Enter. Messages that wait show above the input, as `goes to the task at its next step (enter stops it and sends now):` or `queued · once the agent is free (enter sends now · ↑ edits):`; after the second Enter, as `sending now · stopping the task:`. While the agent only waits for its [workers](subagents.md#swarm-mode) or for background commands, they go to it at once, also those that were queued, and show as `goes to the agent now:`. Up on an
 empty input takes the last queued message back to edit. Several queued messages are sent together as one
 task; a skill among them is a task of its own. A message for the task that it did not take before it stopped is sent with them.
 

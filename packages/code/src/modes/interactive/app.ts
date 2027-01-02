@@ -4,7 +4,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveModel } from "@pure-agent/ai";
-import { type Content, type ContextUsage, type Envelope, findProgram, type Run } from "@pure-agent/core";
+import { type Envelope, findProgram, type Run } from "@pure-agent/core";
 import {
   ALT_SCREEN,
   Pager,
@@ -40,9 +40,7 @@ import {
   type Key,
   type Look,
   type Mode,
-  type ModelChoice,
   type PickerResult,
-  type SessionChoice,
   type TerminalOptions,
   type ThinkingView,
   wordWrap,
@@ -59,58 +57,14 @@ import type { ProviderSetup } from "../../config/configure-provider.js";
 import { envHelp } from "../../config/credentials.js";
 import type { EnterWhileRunning } from "../../config/settings.js";
 import { Approvals } from "../approvals.js";
-import type { Beside } from "../beside.js";
-import { BtwPanel, type SideAnswer } from "./btw-panel.js";
+import { BtwPanel } from "./btw-panel.js";
+import type { Host } from "./host.js";
 import { busyKeys, intentOf, shortcuts } from "./keymap.js";
-import { type FormHost, ProviderForm, type ProviderChoice } from "./provider-form.js";
+import { type FormHost, ProviderForm } from "./provider-form.js";
 import { Setup, type SetupResult } from "./setup.js";
 import { menuEntries, type MenuSkill } from "./slash-menu.js";
 import { parseViewArg, VIEW_USAGE, type ViewSettings, ViewState } from "./view-settings.js";
 import { WaitingMessages } from "./waiting-messages.js";
-
-export interface Host {
-  /** Start a task on the current agent. */
-  start(content: Content): Run;
-  /** For the status line: `provider/model`, effort, and the model's context window when known. */
-  info(): { model: string; effort?: string; preferredEffort?: string; contextWindow?: number; usage?: ContextUsage };
-  /** Run a slash command from the registry, printing to `out`. False quits. */
-  command(name: string, arg: string, out: CommandOutput): Promise<boolean>;
-  describeError(err: unknown): string;
-  /** Log events of a conversation just loaded (-c, /resume), to draw once. */
-  replay?(): { type: string }[] | undefined;
-  /** Saved sessions of this directory for /resume, and the one in use. */
-  sessions?(): { list: SessionChoice[]; current?: string };
-  /** Models to offer in /model: every provider's with a key, or those of `only`, waiting for its list when none is at hand. */
-  models?(only?: string): Promise<ModelChoice[]>;
-  /** Effort levels of the current model when known; undefined when effort is not sent. */
-  efforts?(): string[] | undefined;
-  /** Keep the /view choices that were changed for the next start. */
-  saveView?(changed: Partial<ViewSettings>): void;
-  /** First run: use the key the user gave; returns lines saying where it went. */
-  setup?(r: Extract<SetupResult, { kind: "key" }>): Promise<string[]>;
-  /** /provider: the providers to list, where keys are saved, and applying what the form got (lines to print; `pick`: choose a model next). */
-  providers?(): { list: ProviderChoice[]; credentialsFile: string };
-  configureProvider?(r: ProviderSetup): Promise<{ lines: string[]; pick: boolean }>;
-  /** The models a provider being added lists (see FormHost.models). */
-  endpointModels?: FormHost["models"];
-  /** Switch to a provider that is set up already; `pick`: it has no default model, so one is still to be picked. */
-  useProvider?(name: string): Promise<{ lines: string[]; pick: boolean }>;
-  /** Switch model (and optional effort) for this session only, without writing config.json. */
-  setSessionModel?(spec: string, effort?: string): Promise<string[]>;
-  /** /btw: a side question on the conversation so far, never saved; and the last one asked. */
-  aside?(question: string, opts: { signal: AbortSignal; onText: (text: string) => void }): Promise<SideAnswer>;
-  lastAside?(): { question: string; answer: SideAnswer } | undefined;
-  /** /swarm: turn swarm mode on, before a task starts. Throws with a message for the user. */
-  startSwarm?(): void;
-  /** Whether what follows /swarm steps in with one worker: the command does it, also while a task runs. */
-  workerStep?(arg: string): boolean;
-  /** The swarm's workers and the background commands that are at work, and whether the agent has nothing to do but wait for them. */
-  beside?(): Beside | undefined;
-  /** Whether the task has waited for a shell command for a while, which the user may move to the background. */
-  waitsForCommand?(): boolean;
-  /** Move the commands that the task waits for to the background; whether there were any. */
-  moveCommands?(): boolean;
-}
 
 /** A picker shown in the input's place. */
 interface Overlay {
@@ -370,7 +324,7 @@ export class Interactive {
     try {
       run = this.host.start(this.approvals.task(text));
     } catch (err) {
-      return this.transcript.error(this.host.describeError(err));
+      return this.failed(err);
     }
     this.run = { run, start: Date.now() };
     this.transcript.queuedNext = queued;
@@ -385,7 +339,7 @@ export class Interactive {
       for await (const env of run) this.event(env);
       await run.result;
     } catch (err) {
-      this.transcript.error(this.host.describeError(err));
+      this.failed(err);
     } finally {
       this.run = null;
       this.prompts = [];
@@ -411,6 +365,7 @@ export class Interactive {
     const e = env.event;
     if (this.frameLog && !this.firstEvent && e.type !== "user") (this.firstEvent = true), this.frameLog.mark(`first-event ${e.type}`);
     if (settlesSteer(env)) this.waiting.taken();
+    if (e.type === "waiting" && env.agent === "agent") this.waiting.handOver(this.steer, this.failed);
     if (e.type === "approval_request") {
       const shown = this.approvals.shown(e);
       // Asked just before a switch to another mode: decided like the calls after it.
@@ -892,12 +847,17 @@ export class Interactive {
     // While the agent only waits for its workers, a message goes to it at once: queued, it would wait for all of them.
     const steer = (this.enter === "steer") !== (intent === "send-other") || this.atOnce;
     try {
-      if (steer) this.run.run.send({ type: "steer", content: this.approvals.task(text) });
+      if (steer) this.steer(text);
       this.waiting.add(steer ? "steer" : "queue", text);
     } catch (err) {
-      this.transcript.error(this.host.describeError(err)); // a skill that is not there
+      this.failed(err); // a skill that is not there
     }
   }
+
+  /** Put a message into the running task. */
+  private readonly steer = (text: string): void => this.run!.run.send({ type: "steer", content: this.approvals.task(text) });
+
+  private readonly failed = (err: unknown): void => this.transcript.error(this.host.describeError(err));
 
   private busyKeys(): [string, string][][] {
     return busyKeys(this.legacyKeys, this.atOnce, this.enter, this.waiting.queued, this.host.waitsForCommand?.());

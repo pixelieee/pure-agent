@@ -50,6 +50,7 @@ Durable events are part of the conversation log and are saved in the session fil
 | `notice` | Durable | `content`, `source?` | Context the harness added for the model before its next turn |
 | `retry` | Durable | `reason`, `time` | A request failed and is being sent again. In the saved session too, with the time (ms since the epoch); the model never sees it |
 | `fallback` | Live | `from`, `to` | The API moved the turn to a fallback model (Anthropic) |
+| `waiting` | Live | | The model has ended its turn, and the task only waits for [background commands](permissions-and-security.md#background-commands) or the workers of a [swarm](subagents.md#swarm-mode), until the next event of `agent`. A message that is sent now is answered at once |
 | `subagent_queued` | Live | `path`, `depth`, `role`, `title?`, `after` | A swarm's worker waits to start: for the workers named in `after`, or for room when that is empty. Its `subagent_start` follows, or a `subagent_end` with the reason `interrupted` when it will not start |
 | `subagent_start` | Live | `path`, `depth`, `role`, `title?`, `after?` | A [sub-agent](subagents.md) or a swarm's worker started; its events follow with `agent` set to `path`. `role` is the agent it runs as: `general`, `explore` or one of your own. `title` is what the lead calls a worker's task, in a few words; `after`, with a worker's first task, names the workers whose work it builds on |
 | `subagent_end` | Live | `path`, `stopReason`, `usage`, `error?`, `unread?` | It ended. `unread`: the texts that the user sent to a swarm's worker and nobody has read; the agent does not get them, so show them to the user. A worker that had to go on with them and could not ends a second time, with no `subagent_start` before it. Its usage is also in the task's `done` (`usage`, and per sub-agent in `children`, with its `provider`, its `model` and the `time` it ended). `stopReason` `"error"`: its run failed (`error` says why), and `usage` is what it spent before |
@@ -350,6 +351,8 @@ same `req`. The events of a task, and its failure, do not.
     [notice](what-pure-sends.md#answers-while-a-task-runs) of what was answered. When the task has ended by then, or
     ends before it takes the message, the message starts a new one. Several such messages reach the task in the order in
     which you sent them.
+  - While the task only waits (see the event `waiting`) there is no answer beside it, and `text` is empty: the task takes the message and
+    answers at once.
   - `UserPromptSubmit` [hooks](hooks.md) run when the task takes the message, not before the answer at once, which has the
     message in its request. A client whose user has such a hook sends `steer` instead. A message that a hook refuses goes
     to no task: the `hook` event has `steer` and `block`.

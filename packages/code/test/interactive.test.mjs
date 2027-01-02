@@ -254,6 +254,7 @@ describe("cli interactive", () => {
     await t.type("\r"); // the agent takes it at once: the workers are not stopped for it
     assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
     assert.match(await t.screen(), /Waiting for workers[\s\S]*↳ goes to the agent now: also the docs[\s\S]*enter send now · esc stop all/);
+    run.pushAs({ ...ask, agent: "agent", event: { type: "user", content: "also the docs", steer: true } });
     t.ui.inform(['It has not read your message: "one\ntwo\nthree"']);
     assert.match(await t.screen(), /message: "one *\n *two *\n *three" *\n/, "each line of it has a row of its own");
     state.waiting = "background commands";
@@ -476,7 +477,7 @@ describe("cli interactive", () => {
     let s = await t.screen();
     assert.match(
       s,
-      /\n {2}↳ goes to the task at its next step \(enter stops it and sends now\): also this\n {2}↳ goes to the task [^\n]*: and that\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then x\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then y\n─/,
+      /\n {2}↳ goes to the task at its next step \(enter stops it and sends now\): also this\n {2}↳ goes to the task [^\n]*: and that\n {2}↳ queued · once the agent is free \(enter sends now · ↑ edits\): then x\n {2}↳ queued · once the agent is free \(enter sends now · ↑ edits\): then y\n─/,
     );
     assert.match(s, /↑ edit queued/);
     t.runs[0].push({ type: "user", content: "also this", steer: true });
@@ -486,7 +487,7 @@ describe("cli interactive", () => {
     await t.type("\x1b[A"); // ↑ on the empty input
     s = await t.screen();
     assert.match(s, /❯ then y/);
-    assert.doesNotMatch(s, /after this task[^\n]*: then y/);
+    assert.doesNotMatch(s, /once the agent is free[^\n]*: then y/);
     await t.type(" and z\x1b[13;5u");
     t.runs[0].push({ type: "user", content: "and that", steer: true });
     t.runs[0].end();
@@ -514,7 +515,7 @@ describe("cli interactive", () => {
     await t.type("/skill:deploy to staging\r");
     assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "/skill:deploy to staging" }]);
     await t.type("/skill:lint\x1b[13;5u");
-    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:lint/);
+    assert.match(await t.screen(), /queued · once the agent is free[^\n]*: \/skill:lint/);
     assert.equal(t.runs[0].sent.length, 1);
     t.runs[0].push({ type: "user", content: "/skill:deploy to staging", steer: true });
     t.runs[0].end();
@@ -535,6 +536,33 @@ describe("cli interactive", () => {
     assert.deepEqual(t.tasks, ["first"]);
   });
 
+  test("queued messages go to the agent in their order once it only waits for work beside it", async () => {
+    const state = { rows: [{ name: "sh-ab12", doing: "npm test · 9s" }] };
+    const t = setup({ swarm: { beside: () => state } });
+    await t.type("first\r");
+    await t.type("later\x1b[13;5u");
+    await t.type("/skill:gone x\x1b[13;5u");
+    await t.type("and this\x1b[13;5u");
+    assert.match(await t.screen(), /queued · once the agent is free \(enter sends now · ↑ edits\): later/);
+    assert.deepEqual(t.runs[0].sent, []);
+    const send = t.runs[0].send;
+    t.runs[0].send = (input) => {
+      if (input.content?.startsWith?.("/skill:gone")) throw new Error("no skill gone");
+      return send.call(t.runs[0], input);
+    };
+    state.waiting = "background commands";
+    t.runs[0].push({ type: "waiting" });
+    await t.screen();
+    assert.deepEqual(
+      t.runs[0].sent.map((m) => m.content),
+      ["later", "and this"],
+    );
+    assert.match(await t.screen(), /no skill gone[\s\S]*goes to the agent now: later\n.*goes to the agent now: and this/);
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "later\n\nand this"], "what the run did not take is sent once more");
+  });
+
   test("a skill among the messages that wait is a task of its own, and the others keep their order", async () => {
     const t = setup();
     const end = async (i) => (t.runs[i].end(), t.screen());
@@ -542,7 +570,7 @@ describe("cli interactive", () => {
     for (const text of ["hello a", "/skill:deploy x", "hello b", "hello c"]) await t.type(`${text}\x1b[13;5u`);
     await end(0);
     assert.deepEqual(t.tasks, ["first", "hello a"]);
-    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:deploy x\n[^\n]*: hello b\n/);
+    assert.match(await t.screen(), /queued · once the agent is free[^\n]*: \/skill:deploy x\n[^\n]*: hello b\n/);
     await end(1);
     await end(2);
     assert.deepEqual(t.tasks, ["first", "hello a", "/skill:deploy x", "hello b\n\nhello c"]);
@@ -572,10 +600,10 @@ describe("cli interactive", () => {
     await t.type("/skill:deploy\r");
     await t.type("hello c\r");
     t.runs[0].end();
-    assert.match(await t.screen(), /queued · after this task[^\n]*: hello c/);
+    assert.match(await t.screen(), /queued · once the agent is free[^\n]*: hello c/);
     await t.type("also d\r");
     t.runs[1].push({ type: "user", content: "also d", steer: true });
-    assert.match(await t.screen(), /queued · after this task[^\n]*: hello c/, "what the skill's task takes is another one");
+    assert.match(await t.screen(), /queued · once the agent is free[^\n]*: hello c/, "what the skill's task takes is another one");
     t.runs[1].end();
     await t.screen();
     assert.deepEqual(t.tasks, ["first", "/skill:deploy", "hello c"]);
@@ -587,7 +615,7 @@ describe("cli interactive", () => {
     await t.type("now this\r");
     await t.type("/skill:deploy\r");
     await t.type("\r");
-    assert.match(await t.screen(), /sending now · stopping the task: now this\n[^\n]*queued · after this task[^\n]*: \/skill:deploy/);
+    assert.match(await t.screen(), /sending now · stopping the task: now this\n[^\n]*queued · once the agent is free[^\n]*: \/skill:deploy/);
     t.runs[0].push({ type: "user", content: "now this", steer: true }); // it was quicker than the interrupt
     await t.screen();
     await t.type("\x1b[A"); // take the skill back
@@ -597,7 +625,7 @@ describe("cli interactive", () => {
     assert.deepEqual(t.tasks, ["first", "/skill:deploy"]);
     await t.type("later\x1b[13;5u");
     const s = await t.screen();
-    assert.match(s, /queued · after this task[^\n]*: later/);
+    assert.match(s, /queued · once the agent is free[^\n]*: later/);
     assert.doesNotMatch(s, /sending now/);
   });
 

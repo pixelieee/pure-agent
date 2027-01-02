@@ -79,6 +79,29 @@ describe("--rpc", () => {
     await c.close();
   });
 
+  test("while the task only waits for a command, a message goes to it with no answer beside it", async () => {
+    const cwd = tmp();
+    const asked = [];
+    api.reply = (b) => {
+      asked.push(JSON.stringify(b.messages.at(-1)));
+      return asked.length === 1
+        ? { tool: { id: "t1", name: "shell", input: { command: until("go.txt"), background: true } } }
+        : { text: `turn ${asked.length}` };
+    };
+    const c = await client(["-C", cwd, ...allow]);
+    c.send({ type: "prompt", content: "test it" });
+    await c.event("waiting");
+    const reply = await c.ask({ type: "aside", content: "and the title?", steer: true });
+    assert.deepEqual([reply.type, reply.text, reply.tools, reply.steered], ["aside", "", [], true]);
+    await c.event("waiting");
+    assert.equal(asked.length, 3, "one answer");
+    assert.match(asked[2], /and the title\?/);
+    assert.doesNotMatch(asked[2], /already replied/);
+    fs.writeFileSync(path.join(cwd, "go.txt"), "");
+    assert.equal((await c.event("done")).stopReason, "end_turn");
+    await c.close();
+  });
+
   test("an interrupt with `keep`: the command that the task is at goes on, and the next task is told how it ended", async () => {
     const cwd = tmp();
     let asked = 0;

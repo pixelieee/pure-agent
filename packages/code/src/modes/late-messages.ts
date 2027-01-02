@@ -6,8 +6,11 @@ import type { AsideResult } from "@pure-agent/core";
 /** How long an answer may take. The message then goes to the task without one, as do those that wait behind it. */
 export const ANSWER_LIMIT_MS = 30_000;
 
+/** What was said to a message at once; `text` is empty when nothing was. */
+export type Answer = Pick<AsideResult, "text" | "tools">;
+
 /** What became of a message: its answer or why there is none, and whether it went to a task. */
-export type Passed = ({ answer: AsideResult } | { error: string }) & { steered: boolean };
+export type Passed = ({ answer: Answer } | { error: string }) & { steered: boolean };
 
 /** The messages sent between two drops. */
 interface Era {
@@ -59,13 +62,13 @@ export class LateMessages {
    * Have a message answered by `ask`, which returns the message for the task too, and hand it on after those sent before
    * it. When `ask` fails or takes too long, `plain` goes on: the message as it was sent. Never throws.
    */
-  async pass(plain: ContentBlock[], ask: (signal: AbortSignal) => Promise<{ answer: AsideResult; message: ContentBlock[] }>): Promise<Passed> {
+  async pass(plain: ContentBlock[], ask: (signal: AbortSignal) => Promise<{ answer: Answer; message: ContentBlock[] }>): Promise<Passed> {
     const { era } = this;
     era.waiting++;
     const before = era.last;
     let done!: () => void;
     era.last = new Promise<void>((resolve) => (done = resolve));
-    let said: { answer: AsideResult } | { error: string };
+    let said: { answer: Answer } | { error: string };
     let message = plain;
     try {
       const r = await within(this.limit, ask);

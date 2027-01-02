@@ -25,6 +25,25 @@ export class WaitingMessages {
     return i < 0 ? undefined : this.items.splice(i, 1)[0]!.text;
   }
 
+  /**
+   * The task only waits for work beside it: nothing is left to do before what was queued, and the wait can be long. So `send`
+   * puts it into the task, in order; it throws for one that can't be.
+   */
+  handOver(send: (text: string) => void, failed: (err: unknown) => void): void {
+    if (this.going) return;
+    this.items = this.items.filter((m) => {
+      if (m.kind === "steer") return true;
+      try {
+        send(m.text);
+        m.kind = "steer";
+        return true;
+      } catch (err) {
+        failed(err);
+        return false;
+      }
+    });
+  }
+
   /** Whether a message is in the queue. */
   get queued(): boolean {
     return this.items.some((m) => m.kind === "queue");
@@ -80,7 +99,7 @@ export class WaitingMessages {
             ? atOnce
               ? "goes to the agent now:"
               : "goes to the task at its next step (enter stops it and sends now):"
-            : `queued · after this task (enter ${atOnce ? "stops what it waits for and " : ""}sends now · ↑ edits):`;
+            : "queued · once the agent is free (enter sends now · ↑ edits):";
       const row = truncate(`  ${glyphs.followUp} ${label} ${text.replace(/\s+/g, " ")}`, width, glyphs.ellipsis);
       return theme.fg(steer || i < going ? "accent" : "muted", row);
     });
