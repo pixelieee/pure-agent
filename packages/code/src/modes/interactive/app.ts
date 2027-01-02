@@ -470,7 +470,7 @@ export class Interactive {
     if (e.type === "approval_request") {
       const shown = this.approvals.shown(e);
       const from = env.agent.includes("/") ? env.agent.slice(env.agent.indexOf("/") + 1) : undefined;
-      const own = from && this.host.worktreeOf?.(from);
+      const own = from && this.host.worktreeOf?.(from.split("/")[0]!); // a worker's sub-agent works where it does
       // Asked just before a switch to another mode: decided like the calls after it.
       if (this.approvals.ask(e))
         this.prompts.push(

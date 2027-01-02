@@ -31,23 +31,39 @@ export async function noPrograms(dir: string): Promise<void> {
 /** So many changed files are compared with what git would write. */
 const MAX_COMPARED = 20;
 
-/** The paths that are not committed, and those that git ignores. */
-async function paths(dir: string): Promise<{ open: number; ignored: number }> {
-  const status = await gitIn(dir, ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignored", "--ignore-submodules=none"]);
+/** The paths that are not committed, those that git ignores, and the folders of submodules that have something in them. */
+async function paths(dir: string): Promise<{ open: number; ignored: number; modules: number }> {
+  const [status, staged] = await Promise.all([
+    // Not into a submodule: git would go by the settings of whatever repository is there.
+    gitIn(dir, ["status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignored", "--ignore-submodules=dirty"]),
+    gitIn(dir, ["ls-files", "--stage", "-z"]),
+  ]);
   const entries = status.split("\0");
   let [open, ignored] = [0, 0];
   const written: string[] = [];
   for (let i = 0; i < entries.length; i++) {
-    const [kind, file] = [entries[i]!.slice(0, 2), entries[i]!.slice(3)];
-    if (!file) continue;
-    if (/[RC]/.test(kind)) i++; // the name it had
-    if (kind === "!!") ignored++;
-    else if (kind === " M") written.push(file);
+    const entry = entries[i]!;
+    if (!entry) continue;
+    if (entry.startsWith("2 ")) i++; // the name it had
+    // Changed since it was staged, with the mode that it has in the index: the content may be what git would write.
+    const file = /^1 \.M \S+ \d+ (\d+) \1 \S+ \S+ ([\s\S]*)/.exec(entry)?.[2];
+    if (entry.startsWith("! ")) ignored++;
+    else if (file !== undefined) written.push(file);
     else open++;
   }
+  const modules = staged.split("\0").filter((e) => e.startsWith("160000 ") && !isEmpty(path.join(dir, e.slice(e.indexOf("\t") + 1)))).length;
   // One git process each: where there are many, they count as changed.
   const same = written.length > MAX_COMPARED ? [] : (await Promise.all(written.map((file) => asCheckedOut(dir, file)))).filter(Boolean);
-  return { open: open + written.length - same.length, ignored };
+  return { open: open + written.length - same.length, ignored, modules };
+}
+
+/** Whether nothing is in a folder, or it is not there. */
+function isEmpty(dir: string): boolean {
+  try {
+    return !fs.readdirSync(dir).length;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
 }
 
 /** Whether a file is as git wrote it: one whose line ends .gitattributes changes counts as changed from the start. */
@@ -59,15 +75,22 @@ async function asCheckedOut(dir: string, file: string): Promise<boolean> {
   }
 }
 
-/** The commits that the worktree's HEAD was moved away from, and that no branch or tag has. An amended or rebased one went on in another. */
-async function leftBehind(dir: string, project: string): Promise<string[]> {
-  const moves = lines(await gitIn(dir, ["log", "-g", "--format=%H %gs", "HEAD"])).map((l) => [
-    l.slice(0, l.indexOf(" ")),
-    l.slice(l.indexOf(" ") + 1),
-  ]);
-  const tips = moves.flatMap(([, how], i) => (moves[i + 1] && /^(?:reset|checkout|$)/.test(how!) ? [moves[i + 1]![0]!] : []));
-  if (!tips.length) return [];
-  return lines(await gitIn(dir, ["rev-list", ...new Set(tips), "--not", "HEAD", await head(project), "--branches", "--tags", "--remotes"]));
+/** The commits that the worktree's HEAD was moved away from, and that no branch or tag has. An amended one went on in another. */
+async function leftBehind(dir: string, project: string, base?: string): Promise<string[]> {
+  const moves = lines(await gitIn(dir, ["log", "-g", "--format=%H %T %gs", "HEAD"])).map((l) => /^(\S+) (\S+) ?(.*)/.exec(l)!.slice(1));
+  // Several commits that were made into one: the state that they led to is among the later commits.
+  const states = new Set(base ? lines(await gitIn(dir, ["log", "--format=%T", `${base}..HEAD`])) : []);
+  /** The commits that HEAD was at before the moves of this kind. */
+  const before = (kind: RegExp) => [
+    ...new Set(moves.flatMap(([, , how], i) => (moves[i + 1] && kind.test(how!) && !states.has(moves[i + 1]![1]!) ? [moves[i + 1]![0]!] : []))),
+  ];
+  const known = ["--not", await head(project), "--branches", "--tags", "--remotes"];
+  const tips = before(/^(?:reset|checkout|$)/);
+  const left = tips.length ? lines(await gitIn(dir, ["rev-list", ...tips, ...known, "HEAD"])) : [];
+  // A rebase leaves out commits, or makes new ones with the same change.
+  for (const tip of before(/^rebase[^:]*\(start\)/))
+    left.push(...lines(await gitIn(dir, ["rev-list", "--cherry-pick", "--right-only", `HEAD...${tip}`, ...known])));
+  return [...new Set(left)];
 }
 
 /** The changes of commits to the letter, without where in the files they are. */
@@ -104,24 +127,27 @@ async function has(project: string, commit: string): Promise<boolean> {
 export async function told(dir: string, project: string, base: string | undefined, since: number): Promise<string> {
   await noPrograms(dir);
   const from = base ?? (await head(project));
-  const [at, made, left, { open, ignored }, stashes] = await Promise.all([
+  const [at, made, left, { open, ignored, modules }, stashes, branch] = await Promise.all([
     head(dir),
     gitIn(dir, ["rev-list", "--count", `${from}..HEAD`]).then(Number),
-    leftBehind(dir, project),
+    leftBehind(dir, project, base),
     paths(dir),
     gitIn(project, ["stash", "list", "--format=%ct %gs"]),
+    gitIn(dir, ["branch", "--show-current"]).then((name) => name.trim()),
   ]);
-  // All worktrees share the stash: which of them an entry is from, git does not say.
-  const stashed = lines(stashes).filter((l) => l.includes("(no branch)") && Number.parseInt(l, 10) >= Math.floor(since / 1000)).length;
+  // All worktrees share the stash: which of them an entry is from, git does not say. "WIP on main: …", "On main: …".
+  const there = (l: string) => l.includes("(no branch)") || (branch !== "" && l.includes(`n ${branch}: `));
+  const stashed = lines(stashes).filter((l) => there(l) && Number.parseInt(l, 10) >= Math.floor(since / 1000)).length;
   const has = [
     ...(made ? [`${plural(made, "commit")} ${base ? "since" : "that your last commit lacks"}, the last ${short(at)}`] : []),
     ...(left.length ? [`${plural(left.length, "commit")} that its HEAD was moved away from, the last ${short(left[0]!)}`] : []),
     ...(open ? [`${plural(open, "path")} not committed`] : []),
+    ...(modules ? [`files in ${plural(modules, "submodule")}, which pure does not look into`] : []),
   ];
   const ignores = ignored ? `${plural(ignored, "path")} that git ignores` : "";
-  const origin = base ? `made from commit ${short(base)}` : "made from a commit that is not known any more";
+  const origin = `${base ? `made from commit ${short(base)}` : "made from a commit that is not known any more"}${branch && `, on the branch ${quotedString(branch, 200)}`}`;
   const stash = stashed
-    ? ` Meanwhile the repository got ${stashed === 1 ? "a stash entry" : `${stashed} stash entries`} made on no branch: git does not say by which worker.`
+    ? ` Meanwhile the repository got ${stashed === 1 ? "a stash entry" : `${stashed} stash entries`} made on no branch${branch && " or on that one"}: git does not say by which worker.`
     : "";
   if (!has.length) return `${origin}; nothing is changed there${ignores && `, besides ${ignores}`}.${stash}`;
   return `${origin}; it has ${[...has, ...(ignores ? [ignores] : [])].join(", and ")}. None of it is in your directory until you merge it.${stash}`;
@@ -132,6 +158,7 @@ export async function allIn(project: string, dir: string, base?: string): Promis
   await noPrograms(dir);
   const at = await head(dir);
   if (at !== base && !(await has(project, at))) return false;
-  for (const commit of await leftBehind(dir, project)) if (!(await has(project, commit))) return false;
-  return !(await paths(dir)).open;
+  for (const commit of await leftBehind(dir, project, base)) if (!(await has(project, commit))) return false;
+  const { open, modules } = await paths(dir);
+  return !open && !modules;
 }

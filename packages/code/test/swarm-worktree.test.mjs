@@ -10,7 +10,7 @@ import { byFolder, gitIn } from "../dist/common/git.js";
 import { HookApprovals, hookSet, loadHooks } from "../dist/config/hooks.js";
 import { otherInWorktree, trustIn } from "../dist/config/worktree-setup.js";
 import { Swarm } from "../dist/session/swarm.js";
-import { Worktree } from "../dist/session/swarm-worktree.js";
+import { releaseAll, Worktree } from "../dist/session/swarm-worktree.js";
 import { noPrograms } from "../dist/session/worktree-work.js";
 import { swarmTools } from "../dist/session/swarm-tools.js";
 import { api, client, tmp } from "./cli-harness.mjs";
@@ -384,6 +384,98 @@ test("git goes by the worktree also when the environment names another repositor
   assert.deepEqual(byFolder({ git_dir: "x", GIT_INDEX_FILE: "x", GIT_EDITOR: "e" }), { GIT_EDITOR: "e" });
 });
 
+test("git reads the repository's settings, and writes its history in its own words, whatever the environment says", async (t) => {
+  const cwd = repository();
+  const env = { GIT_CONFIG: path.join(tmp(), "empty"), GIT_REFLOG_ACTION: "x" };
+  fs.writeFileSync(env.GIT_CONFIG, "");
+  t.after(() => Object.keys(env).forEach((name) => delete process.env[name]));
+  Object.assign(process.env, env);
+  assert.deepEqual(byFolder(env), {});
+  const tree = await treeOf(cwd);
+  await tree.done();
+  git(cwd, "config", "--file", path.join(cwd, ".git", "config"), "filter.x.clean", "node x.js");
+  await assert.rejects(noPrograms(cwd), /the repository's own git settings have "filter\.x\.clean"/);
+});
+
+test("a commit that a rebase left out keeps the worktree; commits that were made into one do not", async () => {
+  const cwd = repository();
+  git(cwd, "checkout", "-q", "--", ".");
+  const three = (dir) => ["a", "b", "c"].forEach((name) => (write(dir, `${name}.txt`), commit(dir, name)));
+  const merge = (tree) => git(cwd, "merge", "-q", "--no-edit", git(tree.dir, "rev-parse", "HEAD"));
+  const dropped = await treeOf(cwd, (dir) => (three(dir), git(dir, "rebase", "-q", "--onto", "HEAD~2", "HEAD~1")));
+  assert.match(await dropped.done(), /it has 2 commits since, .* and 1 commit that its HEAD was moved away from, the last/);
+  merge(dropped);
+  assert.equal(await dropped.release(), true);
+  const moved = await treeOf(cwd, (dir) => {
+    write(dir, "d.txt");
+    commit(dir, "d");
+    write(cwd, "other.txt");
+    commit(cwd, "the project went on");
+    git(dir, "rebase", "-q", git(cwd, "rev-parse", "HEAD"));
+  });
+  assert.doesNotMatch(await moved.done(), /moved away/);
+  merge(moved);
+  assert.equal(await moved.release(), false, "a rebase that kept all");
+  const one = await treeOf(cwd, (dir) => {
+    for (const name of ["e", "f"]) write(dir, name), commit(dir, name);
+    git(dir, "reset", "-q", "--soft", "HEAD~2");
+    commit(dir, "both");
+  });
+  assert.match(await one.done(), /it has 1 commit since, the last [0-9a-f]{12}\. None/);
+  merge(one);
+  assert.equal(await one.release(), false);
+});
+
+test("a changed mode is a change", async () => {
+  const cwd = repository();
+  git(cwd, "config", "core.fileMode", "true");
+  write(cwd, "run.sh");
+  git(cwd, "add", "run.sh");
+  git(cwd, "update-index", "--chmod=+x", "run.sh");
+  git(cwd, "commit", "-q", "-m", "a script");
+  // On Windows no file has this mode, so that it is changed from the start.
+  const tree = await treeOf(cwd, (dir) => fs.chmodSync(path.join(dir, "run.sh"), 0o644));
+  assert.match(await tree.done(), /it has 1 path not committed/);
+  assert.equal(await tree.release(), true);
+});
+
+test("the branch that the worker is on is told, with what was stashed there", async () => {
+  const cwd = repository();
+  const tree = await treeOf(cwd, (dir) => {
+    git(dir, "checkout", "-q", "-b", "mine");
+    write(path.join(dir, "sub"), "a.txt", "two\n");
+    git(dir, "stash", "-q");
+  });
+  assert.match(await tree.done(), /, on the branch "mine"; nothing is changed there\. .* a stash entry made on no branch or on that one: git/);
+});
+
+test("what is written while the worktree is being removed stays, and so does what is in a submodule's folder", async () => {
+  const cwd = repository();
+  git(cwd, "checkout", "-q", "--", ".");
+  git(cwd, "update-index", "--add", "--cacheinfo", `160000,${git(cwd, "rev-parse", "HEAD")},module`);
+  git(cwd, "commit", "-q", "-m", "a submodule");
+  const own = await treeOf(cwd, (dir) => (git(path.join(dir, "module"), "init", "-q"), write(path.join(dir, "module"), "work.txt")));
+  assert.match(await own.done(), /it has .*files in 1 submodule, which pure does not look into/);
+  assert.equal(await own.release(), true);
+  // Commits of one that was set up, and whose folder is empty again.
+  const hidden = await treeOf(cwd, (dir) => fs.mkdirSync(path.join(git(dir, "rev-parse", "--absolute-git-dir"), "modules")));
+  await hidden.done();
+  assert.equal(await hidden.release(), true);
+  assert.ok(fs.existsSync(hidden.dir));
+});
+
+test("a folder that a link keeps there has no work, and the user is told so", async () => {
+  const cwd = repository();
+  const packages = tmp();
+  write(packages, "x.js");
+  const tree = await treeOf(cwd, (dir) => fs.symlinkSync(packages, path.join(dir, "built"), "junction"));
+  await tree.done();
+  const said = await releaseAll([{ name: "api", tree }]);
+  if (fs.existsSync(tree.dir)) assert.match(said, /^1 worktree of the swarm stays, as its work is in your last commit, but a link or a program/);
+  else assert.equal(said, undefined);
+  assert.ok(fs.existsSync(path.join(packages, "x.js")));
+});
+
 test("a commit that HEAD was moved away from is told and keeps the worktree; an amended one, or one on a branch, does not", async () => {
   const cwd = repository();
   const lost = await treeOf(cwd, (dir) => (write(dir, "a.txt"), commit(dir, "work"), git(dir, "reset", "-q", "--hard", "HEAD~1")));
@@ -445,8 +537,15 @@ test("the lock of a pure that was killed is taken away; one of a pure that runs,
   const other = await treeOf(cwd);
   await other.done();
   lock(other, "--reason", `pure ${process.ppid}`);
-  await assert.rejects(other.make(), /another pure has a worker at work in it/);
+  await assert.rejects(
+    other.make(),
+    new RegExp(`another pure, process ${process.ppid}, has a worker at work in it.* git worktree unlock "`.replace(" git", " `git")),
+  );
   assert.equal(await other.release(), true);
+  git(cwd, "worktree", "unlock", other.dir);
+  // A process of the system: it runs, though it is not ours to signal.
+  lock(other, "--reason", `pure ${process.platform === "win32" ? 4 : 1}`);
+  await assert.rejects(other.make(), /another pure, process [14], has/);
   const mine = await treeOf(cwd);
   await mine.done();
   lock(mine);

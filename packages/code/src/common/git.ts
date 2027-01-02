@@ -14,11 +14,12 @@ const SET = [
 ];
 const FIXED = ["--no-pager", ...SET.flatMap((s) => ["-c", s])];
 
-/** Variables that point git at another repository than the folder's. */
+/** Variables that point git at another repository than the folder's, or have it read other settings or write another history. */
 const ELSEWHERE = new Set(
-  ["DIR", "WORK_TREE", "INDEX_FILE", "COMMON_DIR", "OBJECT_DIRECTORY", "ALTERNATE_OBJECT_DIRECTORIES", "NAMESPACE", "PREFIX"].map(
-    (name) => `GIT_${name}`,
-  ),
+  [
+    ...["DIR", "WORK_TREE", "INDEX_FILE", "COMMON_DIR", "OBJECT_DIRECTORY", "ALTERNATE_OBJECT_DIRECTORIES", "NAMESPACE", "PREFIX"],
+    ...["CONFIG", "REFLOG_ACTION"],
+  ].map((name) => `GIT_${name}`),
 );
 
 /** The environment `env` for a program whose git is to go by the folder it runs in. */
