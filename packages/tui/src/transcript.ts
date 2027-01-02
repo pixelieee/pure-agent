@@ -228,6 +228,25 @@ export class Transcript {
     this.block(rows);
   }
 
+  /**
+   * Rows about something beside the task (a worker's or a command's end): not in the middle of an answer, or of thinking that is
+   * shown in full, but once that is whole. `rows` is asked then, for the width of that time.
+   */
+  aside(rows: () => string[]): void {
+    if (this.answering || this.thinking?.headed) this.asides.push(rows);
+    else this.print(rows());
+  }
+
+  /** The model writes an answer now, and what waits for its end. */
+  private answering = false;
+  private asides: (() => string[])[] = [];
+
+  /** The answer is whole, or nothing more of it will come: print what waited for that. */
+  answered(): void {
+    this.answering = false;
+    for (const rows of this.asides.splice(0)) this.print(rows());
+  }
+
   push({ agent, time, event: e }: AgentEnvelope): void {
     if (agent !== this.root) return;
     switch (e.type) {
@@ -250,6 +269,7 @@ export class Transcript {
       case "text":
         this.endThinking(time);
         this.streamed(time, e.delta, true);
+        this.answering = true;
         if (this.reveal) return this.reveal.push(e.delta);
         this.text += e.delta;
         this.commitParagraphs();
@@ -313,6 +333,7 @@ export class Transcript {
         this.thinking = null;
         this.reveal?.flush();
         this.text = "";
+        this.answered();
         this.speaking = false;
         this.out.estimate = 0;
         this.stage = { kind: "sending", since: time };
@@ -460,7 +481,10 @@ export class Transcript {
     this.thinking = null;
     const { start, text } = th;
     // Full view: it is all above already; the other views fold it into one line that Ctrl+O opens.
-    if (th.headed) return;
+    if (th.headed) {
+      if (!this.answering) this.answered();
+      return;
+    }
     const full = text.trim() ? () => thinkingBlock(time - start, text, this.o.width(), this.o.look, true) : undefined;
     this.block(thinkingBlock(time - start, text, this.o.width(), this.o.look), full);
   }
@@ -483,6 +507,7 @@ export class Transcript {
     if (this.reveal?.pending) this.text += this.reveal.flush();
     if (this.text.trim()) this.commitText(this.text);
     this.text = "";
+    this.answered();
   }
 
   private commitText(text: string): void {

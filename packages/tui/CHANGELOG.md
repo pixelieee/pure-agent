@@ -47,6 +47,9 @@ All notable changes to `@pure-agent/tui` are recorded here. The format follows
 
 ### Fixed
 
+- `Transcript.aside(rows)` prints rows about something beside the task once the answer that is being written, or the thinking that is
+  shown in full, is whole; `answered()` prints them before that, for a program that ends.
+- A long row under a tool call no longer runs over into the next one where the signs are in ASCII, as in the old Windows console.
 - `gitignore` compares a rule with a path in a time that grows with their lengths, however many stars the rule has. `?`
   stands for a whole character, also an emoji. A rule over 1,000 characters is left out, and so are the rules after 20,000 in all.
 - `repoFiles` lets keys and output through while it walks a directory, and ends the walk after 10 seconds (`maxMs`).

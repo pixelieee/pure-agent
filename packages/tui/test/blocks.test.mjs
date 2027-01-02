@@ -332,6 +332,8 @@ describe("tui blocks", () => {
     for (const w of [20, 40, 79, 119])
       for (const rows of [
         toolCard(long, w, dark),
+        toolCard(long, w, ascii),
+        toolCard({ ...long, state: "running", live: long.output }, w, ascii),
         toolCard(EDIT, w, dark),
         userBlock("字".repeat(100), w, dark),
         assistantText("字".repeat(100), w, dark),
