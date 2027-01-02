@@ -71,10 +71,12 @@ export function toResponsesInput(req: ModelRequest, reasoning = true): unknown[]
   return out;
 }
 
-/** The supported effort nearest to `want` (the highest below it, else the lowest above), from a 400's message. */
-function nearestEffort(message: string, want: Effort): Effort | undefined {
-  const listed = EFFORT_LEVELS.filter((e) => new RegExp(`'${e}'`).test(message.split(/supported values/i)[1] ?? ""));
-  return listed.length ? fitEffort(want, listed) : undefined;
+const SUPPORTED_VALUES = /supported values(?:\s+are)?\s*:?\s*(['"][a-z]+['"](?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)['"][a-z]+['"])*)/i;
+
+/** Effort levels listed immediately after "supported values" in a 400's message, in standard order. */
+function supportedEfforts(message: string): Effort[] {
+  const list = SUPPORTED_VALUES.exec(message)?.[1] ?? "";
+  return EFFORT_LEVELS.filter((e) => new RegExp(`['"]${e}['"]`).test(list));
 }
 
 interface Item {
@@ -106,8 +108,8 @@ interface Event {
 export class ResponsesProvider implements Provider {
   readonly name: string;
   private readonly http: HttpOptions;
-  /** Effort to use instead, per model, after the API listed what a model supports. */
-  private readonly effortFor = new Map<string, Effort>();
+  /** Effort levels a model accepts, per model, after the API listed them in a 400. */
+  private readonly effortsFor = new Map<string, Effort[]>();
   /** Models the API turned away a reasoning setting for. */
   private readonly plain = new Set<string>();
 
@@ -146,9 +148,9 @@ export class ResponsesProvider implements Provider {
     };
   }
 
-  /** The effort to send: the one the API asked for after a refusal, else the chosen one fitted to the family's levels. */
+  /** The effort to send: fitted to the levels the API listed for this model, else its family's levels. */
   private effort(req: ModelRequest): Effort {
-    return this.effortFor.get(req.model) ?? fitEffort(req.effort, effortsOf(req.model));
+    return fitEffort(req.effort, this.effortsFor.get(req.model) ?? effortsOf(req.model));
   }
 
   /** Whether to send a reasoning setting: not to the GPT-4 generation, nor to a model that refused one. */
@@ -157,9 +159,11 @@ export class ResponsesProvider implements Provider {
   }
 
   async sample(req: ModelRequest, ctx: SampleContext): Promise<ModelMessage> {
+    const body = this.body(req);
+    const sent = body.reasoning?.effort;
     let res: Response;
     try {
-      res = await send(this.http, "/responses", { body: this.body(req) }, ctx);
+      res = await send(this.http, "/responses", { body }, ctx);
     } catch (err) {
       // A model that doesn't reason refuses the setting: ask once more without it, and remember.
       if (err instanceof ProviderError && err.status === 400 && /Unsupported parameter: 'reasoning/.test(err.message) && !this.plain.has(req.model)) {
@@ -167,13 +171,13 @@ export class ResponsesProvider implements Provider {
         ctx.emit({ type: "retry", reason: `retrying without reasoning: ${req.model} doesn't take it` });
         return this.sample(req, ctx);
       }
-      // A model that doesn't take this effort level says which it does: use the nearest from now on.
-      const wanted = this.effort(req);
-      const rejected = err instanceof ProviderError && err.status === 400 && err.message.includes(`'${wanted}' is not supported`);
-      const effort = rejected ? nearestEffort(err.message, req.effort) : undefined;
-      if (!effort || this.effortFor.has(req.model)) throw err;
-      this.effortFor.set(req.model, effort);
-      ctx.emit({ type: "retry", reason: `retrying with effort ${effort}: ${req.model} doesn't take ${req.effort}` });
+      // A model that doesn't take this effort level says which it does: fit requests to those levels from now on.
+      const rejected = sent !== undefined && err instanceof ProviderError && err.status === 400 && err.message.includes(`'${sent}' is not supported`);
+      const levels = rejected ? (this.effortsFor.get(req.model) ?? supportedEfforts(err.message)) : [];
+      const effort = levels.length ? fitEffort(req.effort, levels) : undefined;
+      if (!effort || effort === sent) throw err;
+      if (!this.effortsFor.has(req.model)) this.effortsFor.set(req.model, levels);
+      ctx.emit({ type: "retry", reason: `retrying with effort ${effort}: ${req.model} doesn't take ${sent}` });
       res = await send(this.http, "/responses", { body: this.body(req) }, ctx);
     }
     const d: Draft = { model: req.model, thinking: "", text: "", calls: [], stop: "end_turn", usage: { input: 0, output: 0, cached: 0 } };
