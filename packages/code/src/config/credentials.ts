@@ -26,6 +26,9 @@ export const credentialsFile = (home: string) => path.join(home, "credentials.js
 /** What the credentials file may set: the providers' keys, and *_API_KEY and *_BASE_URL variables (/provider). */
 export const SAVED = /^[A-Z][A-Z0-9_]*_(API_KEY|BASE_URL)$/;
 
+/** The names of keys that the credentials file loads. A *_BASE_URL is loaded only with its key. */
+export const SAVED_KEY = /^[A-Z][A-Z0-9_]*_API_KEY$/;
+
 /** Whether two names are one environment variable: on Windows case does not matter. */
 export const sameVariable = (a: string, b: string): boolean => (process.platform === "win32" ? a.toUpperCase() === b.toUpperCase() : a === b);
 

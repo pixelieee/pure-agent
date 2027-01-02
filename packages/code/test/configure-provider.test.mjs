@@ -200,6 +200,56 @@ describe("a name that is taken", () => {
     assert.equal(t.env.RELAY_API_KEY, "k-2");
     assert.deepEqual(t.file(), { RELAY_API_KEY: "k-2" });
   });
+
+  test("typing a key for a provider whose keyEnv ends in _BASE_URL moves it to a *_API_KEY variable (#228)", () => {
+    const baseKey = { api: "chat", baseURL: RELAY, keyEnv: "RELAY_BASE_URL", model: "m" };
+    const t = setup({ providers: { relay: baseKey } });
+    t.edit("relay", { key: "k-new" });
+    assert.equal(t.providers.relay.keyEnv, "RELAY_API_KEY");
+    assert.equal(t.config().relay.keyEnv, "RELAY_API_KEY");
+    assert.deepEqual(t.file(), { RELAY_API_KEY: "k-new" });
+    assert.deepEqual(t.restart(), { RELAY_API_KEY: "k-new" });
+
+    // An existing paired *_BASE_URL + *_API_KEY in credentials.json stays paired when migrating away.
+    const paired = setup({
+      providers: { relay: baseKey },
+      saved: { RELAY_BASE_URL: RELAY, RELAY_API_KEY: "k-old" },
+    });
+    paired.edit("relay", { key: "k-new" });
+    assert.equal(paired.providers.relay.keyEnv, "RELAY_2_API_KEY");
+    assert.deepEqual(paired.file(), { RELAY_BASE_URL: RELAY, RELAY_API_KEY: "k-old", RELAY_2_API_KEY: "k-new" });
+    assert.deepEqual(paired.restart({ RELAY_BASE_URL: "https://other.test" }), {
+      RELAY_BASE_URL: "https://other.test",
+      RELAY_2_API_KEY: "k-new",
+    });
+
+    // A key that was saved as the *_BASE_URL goes, also beside another provider's *_API_KEY: it is no address.
+    const beside = setup({
+      providers: { relay: baseKey, other: { ...baseKey, keyEnv: "RELAY_API_KEY" } },
+      saved: { RELAY_BASE_URL: "k-old", RELAY_API_KEY: "k-other" },
+    });
+    beside.edit("relay", { key: "k-new" });
+    assert.deepEqual(beside.file(), { RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
+    assert.deepEqual(beside.restart(), { RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
+
+    // A new key for the other provider leaves this one's alone.
+    const other = setup({
+      providers: { relay: baseKey, other: { ...baseKey, keyEnv: "RELAY_API_KEY" } },
+      saved: { RELAY_BASE_URL: "k-relay", RELAY_API_KEY: "k-old" },
+    });
+    other.edit("other", { key: "k-new" });
+    assert.deepEqual(other.file(), { RELAY_BASE_URL: "k-relay", OTHER_API_KEY: "k-new" });
+
+    // An address is one in any spelling; a value that is no text is none.
+    for (const [value, kept] of [
+      ["HTTPS://relay.test", true],
+      [{ toString: 1 }, false],
+    ]) {
+      const odd = setup({ providers: { relay: baseKey }, saved: { RELAY_BASE_URL: value, RELAY_API_KEY: "k-other" } });
+      odd.edit("relay", { key: "k-new" });
+      assert.deepEqual(odd.file(), { ...(kept ? { RELAY_BASE_URL: value } : {}), RELAY_API_KEY: "k-other", RELAY_2_API_KEY: "k-new" });
+    }
+  });
 });
 
 describe("OpenAI's endpoint and key are saved as a pair", () => {
