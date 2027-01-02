@@ -15,7 +15,9 @@ import { SessionStore } from "../dist/session/store.js";
 import { api, client, jsonRun, tmp } from "./cli-harness.mjs";
 
 /** Goes on until the file `name` is in the folder. */
-const until = (name) => `node -e "console.log('up'); setInterval(() => require('fs').existsSync('${name}') && process.exit(3), 20)"`;
+// It ends by itself after the time that a test file has, so that a test that fails or is cut off leaves nothing behind.
+const until = (name) =>
+  `node -e "console.log('up'); setTimeout(() => process.exit(4), 60_000); setInterval(() => require('fs').existsSync('${name}') && process.exit(3), 20)"`;
 const allow = ["--allow", "exec"];
 const names = (body) => body.tools.map((t) => t.name);
 
