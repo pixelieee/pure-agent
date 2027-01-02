@@ -703,11 +703,15 @@ describe("cli interactive", () => {
       background: commands,
     });
     const t = setup({ hostOver: { start: (content) => agent.stream(content) } });
+    const until = async (there) => {
+      for (let i = 0; i < 200 && !there(); i++) await t.screen();
+      assert.ok(there(), String(there));
+    };
     await t.type("first\r");
-    while (!agent.log.some((e) => e.type === "model_response")) await t.screen();
+    await until(() => agent.log.some((e) => e.type === "model_response"));
     await t.type("now this\r");
     await t.type("\r");
-    while (client.requests.length < 2) await t.screen();
+    await until(() => client.requests.length > 1);
     assert.match(JSON.stringify(client.requests[1].messages.at(-1)), /now this/);
     assert.deepEqual(
       agent.log.filter((e) => e.type === "user").map((e) => [e.content, e.steer]),
