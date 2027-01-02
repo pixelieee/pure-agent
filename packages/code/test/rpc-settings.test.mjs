@@ -46,6 +46,8 @@ describe("--rpc settings", () => {
       protectedPaths: d([]),
       "swarm.workers": d(4),
       "swarm.tokens": d(null),
+      memory: d(true),
+      narrate: d(false),
     });
     await c.close();
   });
@@ -86,6 +88,13 @@ describe("--rpc settings", () => {
     await c.close();
   });
 
+  test("a project's mode that is not stricter than the user's is no value, and among the problems", async () => {
+    const { c, get, theirs } = await open({ project: { mode: "auto" } });
+    assert.deepEqual((await get()).mode, { value: "ask", source: "default" });
+    assert.deepEqual((await c.ask({ type: "settings" })).problems, [`${theirs}: "mode" can only be stricter than yours (ask), ignored`]);
+    await c.close();
+  });
+
   test("provider and model: the environment, a key that is missing, and nothing set up", async () => {
     const saved = { provider: "openai", model: "gpt-u" };
     const named = await open({ user: saved, env: { PURE_MODEL: "claude-e", PURE_PROVIDER: "anthropic" } });
@@ -94,10 +103,11 @@ describe("--rpc settings", () => {
     assert.deepEqual(s.model, { value: "claude-e", source: "environment", variable: "PURE_MODEL", user: "gpt-u" });
     await named.c.close();
 
-    const keyless = await open({ user: saved, env: { ANTHROPIC_MODEL: "claude-e" } }); // no OPENAI_API_KEY: not used
+    const keyless = await open({ user: saved, env: { ANTHROPIC_MODEL: "claude-e" } }); // no OPENAI_API_KEY: nothing in its place
     s = await keyless.get();
-    assert.deepEqual(s.provider, { value: "anthropic", source: "default", user: "openai" });
-    assert.deepEqual(s.model, { value: "claude-e", source: "environment", variable: "ANTHROPIC_MODEL", user: "gpt-u" });
+    assert.deepEqual(s.provider, { value: null, source: "default", user: "openai" });
+    assert.deepEqual(s.model, { value: null, source: "default", user: "gpt-u" });
+    assert.deepEqual((await keyless.c.ask({ type: "settings" })).problems, ['the saved provider "openai" can\'t be used: OPENAI_API_KEY is not set']);
     await keyless.c.close();
 
     const bare = { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_CONFIG_DIR: tmp(), ANTHROPIC_BASE_URL: "" };
@@ -164,7 +174,8 @@ describe("--rpc settings", () => {
       [{ shell: " " }, /^bad value for "shell"$/],
       [{ effort: "huge" }, /^effort in the config file must be one of/],
       [{ shell: path.join("tools", "bash") }, /^"shell" is a full path/],
-      [{ shell: path.join(tmp(), "bash") }, /^"shell": there is no file/],
+      [{ shell: path.join(tmp(), "bash") }, /^"shell": there is no program at /],
+      [{ shell: "no-such-shell" }, /^"shell": there is no program no-such-shell on PATH$/],
       [{ repeatGuard: { notices: [5, 3] } }, /ascending order/],
       [{ hooks: {} }, /^no setting "hooks" to save here/],
       [{ providers: {} }, /^no setting "providers" to save here/],
@@ -188,11 +199,11 @@ describe("--rpc settings", () => {
 
   test("save_settings refuses what the next start would stop at; what it takes starts", async () => {
     const cases = [
-      [{ provider: "openai-compatible", model: "m" }, { OPENAI_API_KEY: "sk-test" }, /needs OPENAI_BASE_URL/],
-      [{ model: "openai/gpt-x" }, {}, /needs OPENAI_API_KEY/],
-      [{ model: "openai/gpt-x" }, { PURE_PROVIDER: "anthropic", PURE_MODEL: "claude-e" }, /needs OPENAI_API_KEY/],
+      [{ provider: "openai-compatible", model: "m" }, { OPENAI_API_KEY: "sk-test" }, /can't be used: OPENAI_BASE_URL is not set$/],
+      [{ model: "openai/gpt-x" }, {}, /OPENAI_API_KEY is not set$/],
+      [{ model: "openai/gpt-x" }, { PURE_PROVIDER: "anthropic", PURE_MODEL: "claude-e" }, /OPENAI_API_KEY is not set$/],
       [{ provider: "openai", model: "gpt-x" }, { OPENAI_API_KEY: "sk-test" }],
-      [{ provider: "openai", model: "gpt-x" }, {}],
+      [{ provider: "openai", model: "gpt-x" }, {}, /can't be used: OPENAI_API_KEY is not set; save its key first, with setup$/],
       [{ model: "openai/gpt-x" }, { OPENAI_API_KEY: "sk-test" }],
       [
         { provider: "openai-compatible", model: "m" },
@@ -217,18 +228,19 @@ describe("--rpc settings", () => {
     );
   });
 
-  test("a project's model that stops pure here already does not keep the user's from being saved", async () => {
+  test("a project's model that can't be used here is among the problems, and the user's is saved", async () => {
     const { c, save, read } = await open({ project: { model: "openai/gpt-x" }, args: ["--provider", "anthropic"] });
     const reply = await save({ model: "claude-v" });
-    assert.match(reply.problems.join(), /needs OPENAI_API_KEY/);
+    assert.match(reply.problems.join(), /^the model "openai\/gpt-x" of .* is not used: OPENAI_API_KEY is not set$/);
     assert.equal(read().model, "claude-v");
+    assert.deepEqual(reply.settings.model, { value: "claude-v", source: "user", user: "claude-v" });
     await c.close();
   });
 
   test("settings says at which values the next start would stop", async () => {
     for (const [user, why, args] of [
       [{ effort: "huge" }, /^effort in the config file must be one of/, ["-e", "low"]],
-      [{ model: "openai/gpt-x" }, /^the openai provider needs OPENAI_API_KEY$/, ["--provider", "anthropic"]],
+      [{ model: "openai/gpt-x" }, /^the saved model "openai\/gpt-x" can't be used: OPENAI_API_KEY is not set$/, ["--provider", "anthropic"]],
     ]) {
       const { c } = await open({ user, args });
       const { problems } = await c.ask({ type: "settings" });
@@ -268,7 +280,10 @@ describe("--rpc settings", () => {
   test("a damaged file is reported, and never written over", async () => {
     for (const text of ['{"model":"claude-u",', "[]", ""]) {
       const { c, file, save } = await open({ user: text });
-      assert.match((await c.ask({ type: "settings" })).problems.join(), /config\.json (is not valid JSON|should hold a JSON object); it is ignored/);
+      assert.match(
+        (await c.ask({ type: "settings" })).problems.join(),
+        /config\.json (is not valid JSON \(line 1, column \d+\)|should hold a JSON object); it is ignored/,
+      );
       const { type, message } = await save({ mode: "plan" });
       assert.equal(type, "error");
       assert.match(message, /config\.json does not hold a JSON object; nothing was saved/);

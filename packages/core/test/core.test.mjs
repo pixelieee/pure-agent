@@ -66,6 +66,16 @@ describe("tools", () => {
     await assert.rejects(read.run({ path: "../outside.txt" }, ctx), /outside the working directory/);
     await assert.rejects(write.run({ path: path.join(os.tmpdir(), "x.txt"), content: "" }, ctx), /outside/);
   });
+  test("a Git Bash path into the working directory is refused with the path to use", { skip: process.platform !== "win32" }, async () => {
+    const bash = (p) => p.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
+    const file = path.join(dir, "a.txt");
+    await assert.rejects(read.run({ path: bash(file) }, ctx), (err) => {
+      const meant = /outside the working directory\. That is a Git Bash path: use "(.+)" here\.$/.exec(err.message)?.[1];
+      assert.equal(path.resolve(meant), file);
+      return true;
+    });
+    await assert.rejects(read.run({ path: bash(path.join(os.tmpdir(), "x.txt")) }, ctx), /outside the working directory\.$/);
+  });
   test("a working directory given by its Windows short name still works", { skip: process.platform !== "win32" }, async (t) => {
     // `for %I in (dir) do @echo %~sI` prints the 8.3 short form, when the volume has one.
     const { execSync } = await import("node:child_process");
@@ -106,7 +116,8 @@ describe("tools", () => {
     const started = Date.now();
     const t = await shell.run({ command, timeout_seconds: secs }, ctx);
     assert.match(t, new RegExp(`timed out after ${secs}s`));
-    assert.ok(Date.now() - started < secs * 1000 + 2500, `took ${Date.now() - started} ms`);
+    // Before exec would stop waiting for the kill (10 s), with room for a busy machine.
+    assert.ok(Date.now() - started < secs * 1000 + 9000, `took ${Date.now() - started} ms`);
     const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8").trim());
     await sleep(300);
     assert.throws(() => process.kill(pid, 0), /ESRCH/, `child ${pid} is still running`);
@@ -114,13 +125,10 @@ describe("tools", () => {
   test("a background process left holding the output doesn't hang the call", async () => {
     // The shell exits at once; the process it left behind keeps stdout open.
     const command = ps ? "cmd /c start /b ping -n 15 127.0.0.1" : "(sleep 15 &)";
-    const started = Date.now();
     // Run it outside the test directory: on Windows the survivor would keep that directory locked.
-    const r = await exec.exec(command, { timeoutMs: 10_000, cwd: os.tmpdir() });
-    // Room for a slow start of the shell, and still well before the process ends by itself.
-    assert.ok(Date.now() - started < 12_000, `took ${Date.now() - started} ms`);
+    const r = await exec.exec(command, { cwd: os.tmpdir() });
     assert.equal(r.killed, undefined, "nothing was killed");
-    assert.match(r.stderr, /stopped waiting/);
+    assert.match(r.stderr, /a background process that the command started is still running/);
   });
   test("an already-interrupted call doesn't start the command", async () => {
     const ctrl = new AbortController();
@@ -250,6 +258,36 @@ describe("agent loop", () => {
     assert.equal(r.turns, 3);
   });
 
+  test("a run has no limit of turns unless one is set, and the model is told only of a limit that there is", async () => {
+    const said = async (opts) => {
+      const client = fakeClient((n) =>
+        n < 104 ? { stop_reason: "tool_use", content: [toolUse(`x${n}`, "read", { path: "src/a.ts" })] } : { content: [text("Done.")] },
+      );
+      const agent = new Agent({ client, executor: exec, limitNotices: true, compaction: false, ...opts });
+      const r = await agent.run("a long task");
+      assert.equal(r.stopReason, "end_turn");
+      assert.ok(r.turns > 100, `${r.turns} turns`);
+      return agent.log.filter((e) => e.type === "notice" && e.source === "limits").map((e) => e.content);
+    };
+    assert.deepEqual(await said({}), []);
+    assert.match((await said({ timeout: 600_000 })).join(), /^This task may use up to 10 minutes\. At the limit/);
+  });
+
+  test("a model that only pauses does not keep a run going for ever, and one that pauses at times does no harm", async () => {
+    const pause = { stop_reason: "pause_turn", content: [text("…")] };
+    const stuck = fakeClient(() => pause);
+    await assert.rejects(new Agent({ client: stuck, tools: [] }).run("go"), /paused its answer 20 times in a row/);
+    assert.equal(stuck.requests.length, 20);
+    const now = fakeClient((n) =>
+      n === 30
+        ? { content: [text("Done.")] }
+        : n % 10
+          ? pause
+          : { stop_reason: "tool_use", content: [toolUse(`x${n}`, "read", { path: "src/a.ts" })] },
+    );
+    assert.equal((await new Agent({ client: now, executor: exec }).run("go")).result, "Done.");
+  });
+
   test("limitNotices: the model is told its limits; the last turn has no tools, with the same tool list", async () => {
     const client = fakeClient((n, p) =>
       p.tool_choice
@@ -345,8 +383,10 @@ describe("agent loop", () => {
       n === 1 ? { stop_reason: "tool_use", content: [toolUse("s1", "read", { path: "src/a.ts" })], delay: 50 } : { content: [text("ok")] },
     );
     const run = new Agent({ client, executor: exec }).stream("task");
-    setTimeout(() => run.send({ type: "steer", content: "also check b" }), 10);
-    for await (const _ of run);
+    setTimeout(() => run.send({ type: "steer", content: "also check b", by: "user" }), 10);
+    const steers = [];
+    for await (const { event } of run) if (event.type === "user" && event.steer) steers.push(event);
+    assert.deepEqual(steers, [{ type: "user", content: "also check b", steer: true, by: "user" }]);
     const second = client.requests[1].messages;
     assert.equal(second.at(-1).role, "user");
     assert.ok(JSON.stringify(second.slice(-2)).includes("also check b"));

@@ -127,7 +127,20 @@ describe("chat provider", () => {
     }
   });
 
-  test("request shape: system, tools, effort, max tokens, auth; reasoning goes back within the turn only", async () => {
+  test("arguments that are not valid JSON are answered with that", async () => {
+    const broken = '{"path":"a.txt"';
+    const call = delta({ tool_calls: [{ function: { arguments: broken, name: "read" }, id: "c1", index: 0, type: "function" }] });
+    const stub = await stubServer((_, n) => ({ sse: n === 1 ? [call, ...finish("tool_calls")] : answer("Sorry.") }));
+    try {
+      await new Agent({ provider: provider(stub.url), executor: exec }).run("read it");
+      const { content } = stub.requests[1].body.messages.find((m) => m.role === "tool");
+      assert.match(content, /^Invalid input: the arguments are not valid JSON \(.+\)\. Send the call again\.$/);
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("request shape: system, tools, effort, max tokens, auth; reasoning goes back", async () => {
     const stub = await stubServer((_, n) => ({ sse: n === 1 ? readCall("a.txt") : answer("done") }));
     try {
       const log = [
@@ -149,7 +162,7 @@ describe("chat provider", () => {
       assert.deepEqual(first.messages.slice(0, 3), [
         { role: "system", content: "SYS" },
         { role: "user", content: "earlier" },
-        { role: "assistant", content: "ok" }, // reasoning from an earlier turn is not sent back
+        { role: "assistant", content: "ok", reasoning_content: "old" },
       ]);
       assert.equal(first.reasoning_effort, "low");
       assert.equal(first.max_tokens, 999);
@@ -187,7 +200,7 @@ describe("chat provider", () => {
       assert.equal(r.result, "ok");
       assert.deepEqual(
         events.filter((e) => e.type === "retry").map((e) => e.reason),
-        ["retrying (2/4) after 503 busy"],
+        ["retrying (2/11) after 503 busy"],
       );
     } finally {
       await stub.close();
@@ -309,6 +322,43 @@ describe("chat provider", () => {
     }
   });
 
+  test("every request starts with the one before it, also after a new prompt, so the host's prompt cache holds", async () => {
+    const stub = await stubServer((_, n) => ({ sse: n % 2 ? readCall("a.txt") : [delta({ reasoning_content: "Read it." }), ...answer("done")] }));
+    try {
+      const agent = new Agent({ provider: provider(stub.url), executor: exec });
+      await agent.run("one");
+      await agent.run("two");
+      const sent = stub.requests.map((r) => r.body.messages);
+      assert.equal(sent.length, 4);
+      for (let i = 1; i < sent.length; i++) assert.deepEqual(sent[i].slice(0, sent[i - 1].length), sent[i - 1]);
+    } finally {
+      await stub.close();
+    }
+  });
+
+  test("a host that refuses the reasoning of earlier turns is asked again without it, and gets that of the turn only", async () => {
+    const refusal = { status: 400, body: { error: { message: "reasoning_content is not supported in input messages" } } };
+    const thought = (r) => r.body.messages.filter((m) => m.role === "assistant").map((m) => "reasoning_content" in m);
+    const stub = await stubServer((r) => {
+      if (thought(r)[0]) return refusal;
+      return { sse: [delta({ reasoning_content: "Hm." }), ...answer("done")] };
+    });
+    try {
+      const agent = new Agent({ provider: provider(stub.url), executor: exec, tools: [] });
+      for (const prompt of ["one", "two", "three"]) await agent.run(prompt);
+      assert.deepEqual(stub.requests.map(thought), [[], [true], [false], [false, false]]);
+    } finally {
+      await stub.close();
+    }
+    const strict = await stubServer(() => ({ status: 400, body: { error: { message: "The reasoning_content must be passed back to the API" } } }));
+    try {
+      await assert.rejects(new Agent({ provider: provider(strict.url), executor: exec, tools: [] }).run("x"), /passed back/);
+      assert.equal(strict.requests.length, 1);
+    } finally {
+      await strict.close();
+    }
+  });
+
   test("a host that rejects reasoning_effort is asked again without it", async () => {
     const stub = await stubServer((r) =>
       r.body.reasoning_effort
@@ -375,7 +425,7 @@ describe("chat provider", () => {
     for (const [requests, message, answer, o] of [
       [11, /cannot connect \(ECONNRESET\)/, (req) => req.socket.resetAndDestroy(), {}],
       [3, /no answer/, () => {}, { idleTimeoutMs: 50 }],
-      [4, /503 busy/, (_, res) => res.writeHead(503).end("busy"), {}],
+      [11, /503 busy/, (_, res) => res.writeHead(503).end("busy"), {}],
     ]) {
       let n = 0;
       const server = http.createServer((req, res) => (n++, answer(req, res)));

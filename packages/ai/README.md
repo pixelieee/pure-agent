@@ -54,20 +54,21 @@ end_turn, 11 output tokens
 | `ModelMessage`, `ModelStopReason`, `ModelUsage` | One model turn as a provider returns it |
 | `Usage` | Token counts summed over a run: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` |
 | `ToolDefinition`, `JSONSchema` | A tool as the model sees it: name, description, input schema |
-| `ModelEvent` | What a provider streams: `text`, `thinking`, `retry` |
+| `ModelEvent` | What a provider streams: `text`, `thinking`, `call_writing`, `call_written`, `retry` |
 | `Effort`, `EFFORT_LEVELS`, `fitEffort(want, levels)` | Effort levels, least first, and the level to send to a model that takes only some |
 
 ### Providers
 
 | Export | What it is |
 |---|---|
-| `Provider` | The interface: `name`, `sample(request, ctx)`, optional `listModels(signal)` and `warm()` |
+| `Provider` | The interface: `name`, `sample(request, ctx)`, optional `listModels(signal)`, `transcribe(recording, signal)` and `warm()` |
 | `ModelRequest`, `SampleContext`, `ModelInfo` | A turn's request, the streaming context, a model as `listModels` reports it |
-| `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints) |
+| `Recording`, `AUDIO_ENDINGS`, `audioKind` | What `transcribe` takes: the bytes, their media type and the speech model, which finds out the language. The OpenAI-style providers send it to `/audio/transcriptions` and return the words. `AUDIO_ENDINGS` lists the media types, and `audioKind` finds the one in what a browser gives (`audio/webm;codecs=opus`). A recording is sent again only when the host can't have worked on it: no connection, a 429 or a 503 |
+| `AnthropicProvider` | Anthropic Messages. Options: `client` (an `Anthropic` instance), `compat` (send only standard fields, for Anthropic-compatible endpoints), `hideAddress` (`[address]` stands for the client's base URL in errors), `name` (default `anthropic`) |
 | `ResponsesProvider` | OpenAI Responses. Options: `apiKey`, `baseURL`, `name`, plus the HTTP options |
 | `ChatProvider` | Chat Completions. Options: `baseURL`, `apiKey`, `name`, `reasoningEffort`, plus the HTTP options |
 | `HttpOptions` | `maxRetries` (see below), `retryBaseMs` (500), `idleTimeoutMs` (no response or a pause in the stream: 60 s for api.openai.com, else 120 s), `connectTimeoutMs` (30 s), `headers` |
-| `ProviderError` | A failed call: `provider`, `status`, `code`, `retryable`, `retries`, `timeouts`. Its message never contains the base URL |
+| `ProviderError` | A failed call: `provider`, `status`, `code`, `retryable`, `retries`, `timeouts`. Its message never contains the base URL, unless that is OpenAI's own: `[address]` stands in its place |
 | `ContextOverflowError` | A `ProviderError` for a request larger than the context window, from every provider; `tokens` and `limit` when the API gave them. `isContextOverflow(err)` tests for it |
 | `overflowOf(provider, status, message, code?)` | The overflow error for an API error's text and code, or `undefined`: for a provider of your own |
 | `estimateTokens(text \| blocks)`, `estimateMessages(messages)` | A token estimate with no tokenizer: one per CJK character, UTF-8 bytes / 4 for other text, 1,600 per image |
@@ -81,10 +82,13 @@ the Anthropic SDK retries by its own rules (twice by default). After that an ada
 | Failure | Retries | Wait before each |
 |---|---|---|
 | The connection dropped, the system's own connect timeout, or a name lookup that may work later | 10 | 0.5 s, doubling to 8 s, with jitter: about 40 s in all |
-| 408, 409, 429 or 5xx | 3 | The same, or what `Retry-After` says; over a minute is not retried |
+| 408, 409, 429 or 5xx | 10 | The same, or what `Retry-After` says; over a minute is not retried |
 | The host refused, was not found, or took over `connectTimeoutMs` | 3 | The same |
 | No answer within `idleTimeoutMs` | 2 | The same |
 | Any mix | 10 | |
+
+An error inside a stream that says the same (`server_error`, `overloaded_error`, `rate_limit_exceeded`, a status as its
+code) is `retryable`; a spent quota is not.
 
 `maxRetries` replaces the 10 and the 3; the 2 only gets smaller. By default `listModels` stops after 3, as someone is
 waiting for it. A `retryable` error says how many were made (`retries`, and in `timeouts` those after no answer), and

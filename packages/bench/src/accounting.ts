@@ -53,7 +53,7 @@ export function recordRequests(provider: Provider, dir: string, task: string, pa
               finish("retry");
               start = Date.now();
               ttft = null;
-            } else if (event.delta) ttft ??= Date.now();
+            } else if ((event.type === "text" || event.type === "thinking") && event.delta) ttft ??= Date.now();
             ctx.emit(event);
           },
         });

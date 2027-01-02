@@ -7,18 +7,21 @@ session. Key bindings cannot be changed yet.
 
 | Key | Idle | While a task runs |
 |---|---|---|
-| Enter | Send | Queue the message: it is sent as the next task, after this one |
-| Enter twice | Send | Interrupt and send: the first Enter queues the message, the second (on the empty input) stops the task and sends the queue at once |
-| Ctrl+Enter | Send | Steer: add the message to the running task at its next step |
+| Enter | Send | Send it to the running task: the model gets it at the next step, and the task goes on |
+| Enter twice | Send | Interrupt and send: the second Enter, on the empty input, stops the task and sends at once what still waits. When the task has the message already, it does nothing |
+| Ctrl+Enter | Send | Queue the message: it is sent as the next task, after this one |
 | Esc | Twice on a non-empty input: clear it | Stop the task. What you typed stays; Enter then sends it as the next task |
 | Ctrl+C | Clear the input; on an empty input, twice within 2 s: quit | Stop the task |
 | Ctrl+D | On an empty input: quit | On an empty input: quit |
 | Up | On an empty input: the previous prompt | On an empty input: take the last queued message back to edit |
 
-A steer is delivered when the current model step ends, before the next one starts. A queued message waits
-for the whole task. To stop the task and send something else instead, type it and press Enter twice (or Esc,
-then Enter). There is no Alt+Enter key: Windows Terminal uses it for full screen. When the task ends, queued messages, and steers it did not take, are sent together
-as one new task.
+A message for the running task is delivered when the current model step ends, with its tool calls, before the next one starts.
+A line that runs a [skill](skills.md), `/skill:<name>`, goes the same way, with the skill's instructions.
+A queued message waits for the whole task. `"enterWhileRunning": "queue"` in `~/.pure/config.json`
+([configuration](configuration.md)) swaps the two: Enter queues, and Ctrl+Enter sends to the task. To stop the task and send something else instead, type it and press Enter twice (or Esc,
+then Enter). There is no Alt+Enter key: Windows Terminal uses it for full screen. When the task ends, queued messages, and others it did not take, are sent together
+as one new task; a skill among them is a task of its own, in its turn. Then Esc stops one task and the next one starts; Up takes the last
+message that still waits back to edit. Quitting sends none of them: pure names each, and Up brings it back next time.
 
 ## Modes and settings
 
@@ -126,7 +129,7 @@ the terminal answers its query without either protocol elsewhere), the terminal 
 | Key | In a legacy terminal |
 |---|---|
 | Shift+Enter | Arrives as Enter: it sends. Type `\` then Enter for a newline; the `?` sheet shows this |
-| Ctrl+Enter | Arrives as Enter (queues) or as Ctrl+J (ignored). There is no steer key |
+| Ctrl+Enter | Arrives as Enter or as Ctrl+J (ignored): only what Enter does is there. The setting `enterWhileRunning` says which that is |
 
 The status line hints and the `?` sheet leave out keys the terminal cannot send. Windows Terminal, kitty,
 WezTerm, foot, Ghostty and recent xterm support a richer protocol. See

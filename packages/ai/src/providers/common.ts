@@ -1,20 +1,33 @@
-// What the fetch-based providers share: tool-call ids, foreign thinking blocks, and building the logged message.
-import { isNotice, type ContentBlock, type ImageBlock, type Message, type ModelMessage } from "../types.js";
+// What the fetch-based providers share: tool-call ids, state that belongs to one API, and building the logged message.
+import {
+  isNotice,
+  type ContentBlock,
+  type ImageBlock,
+  type Message,
+  type ModelEvent,
+  type ModelMessage,
+  type ThinkingBlock,
+  type ToolUseBlock,
+} from "../types.js";
 
 /**
  * Thinking from a non-Anthropic API is logged as a thinking block whose signature is `pure:<protocol>`, with
  * any opaque state after a second colon (`pure:responses:<encrypted reasoning>`). Each provider sends back only
- * its own; Anthropic never sees them.
+ * its own; Anthropic never sees them. A tool call's `signature` works the same way.
  */
 const FOREIGN = "pure:";
 
-export const isForeign = (b: { type: string; signature?: unknown }): boolean =>
-  b.type === "thinking" && typeof b.signature === "string" && b.signature.startsWith(FOREIGN);
+const sign = (protocol: string, state = ""): string => `${FOREIGN}${protocol}${state && `:${state}`}`;
 
-/** The opaque state of a thinking block this protocol wrote, "" if it has none, undefined if not this protocol's. */
-export function ownThinking(b: ContentBlock, protocol: string): string | undefined {
-  if (b.type !== "thinking" || !b.signature.startsWith(`${FOREIGN}${protocol}`)) return undefined;
-  const rest = b.signature.slice(FOREIGN.length + protocol.length);
+/** Whether a block carries another API's signature: thinking that it wrote, or a call with state of its own. */
+export const isForeign = (b: ContentBlock): b is ThinkingBlock | ToolUseBlock =>
+  (b.type === "thinking" || b.type === "tool_use") && !!b.signature?.startsWith(FOREIGN);
+
+/** The opaque state in the signature of a block that this protocol wrote, "" if it has none, undefined if not this protocol's. */
+export function ownState(b: ThinkingBlock | ToolUseBlock, protocol: string): string | undefined {
+  const mark = sign(protocol);
+  if (!b.signature?.startsWith(mark)) return undefined;
+  const rest = b.signature.slice(mark.length);
   return rest === "" ? "" : rest.startsWith(":") ? rest.slice(1) : undefined;
 }
 
@@ -74,15 +87,68 @@ export function turnStart(messages: readonly Message[]): number {
   return 0;
 }
 
-/** Tool arguments as an object. Unparseable JSON is kept as a string field, so validation explains it. */
+/** The one field of the input of a call whose arguments were not valid JSON: their text. */
+const NOT_JSON = "invalid_json_arguments";
+
+/** Tool arguments as an object. Text that is not JSON is kept in a field of its own (see brokenArguments). */
 export function parseArgs(args: string): unknown {
   if (!args.trim()) return {};
   try {
     const v = JSON.parse(args);
     return v && typeof v === "object" && !Array.isArray(v) ? v : { arguments: v };
   } catch {
-    return { invalid_json_arguments: args };
+    return { [NOT_JSON]: args };
   }
+}
+
+/** Why the arguments of a call are not valid JSON, in the parser's words; undefined when they are. */
+export function brokenArguments(input: unknown): string | undefined {
+  const text = (input as Record<string, unknown> | null | undefined)?.[NOT_JSON];
+  if (typeof text !== "string" || Object.keys(input as object).length !== 1) return undefined;
+  try {
+    JSON.parse(text);
+    return undefined;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+/** A call while it comes in. */
+export interface ComingCall {
+  /** Its number within the reply, from 0, in the order in which the calls begin: the same in each format. */
+  index: number;
+  name: string;
+  args: string;
+  state?: string;
+  /** The end of `args` that was not told of yet. By itself: to cut it from `args` costs the whole length for each piece. */
+  untold: string;
+}
+
+export const comingCall = (index: number, name = ""): ComingCall => ({ index, name, args: "", untold: "" });
+
+/**
+ * The event for a call after which the reply goes on: asked for when the next call begins, or another item where a format
+ * has them. None when its arguments are no whole JSON, or are not there: a host may begin several calls before it sends the
+ * arguments of the first.
+ */
+export function written(call: ComingCall | undefined): ModelEvent[] {
+  if (!call?.name || !call.args.trim()) return [];
+  const input = parseArgs(call.args);
+  return brokenArguments(input) === undefined ? [{ type: "call_written", index: call.index, name: call.name, input }] : [];
+}
+
+/**
+ * Adds a piece to a call's arguments and gives the event for it. None before the call's name is there; the first one then has
+ * all that came until then.
+ */
+export function writing(call: ComingCall, piece: string | null | undefined): ModelEvent[] {
+  // Some hosts send null for none.
+  call.args += piece ?? "";
+  call.untold += piece ?? "";
+  const delta = call.untold;
+  if (!call.name || !delta) return [];
+  call.untold = "";
+  return [{ type: "call_writing", index: call.index, name: call.name, delta }];
 }
 
 /** One finished model turn, in the terms every protocol has. */
@@ -93,7 +159,8 @@ export interface Draft {
   /** Opaque state to store with the thinking (encrypted reasoning). */
   thinkingState?: string;
   text: string;
-  calls: { name: string; args: string }[];
+  /** `state`: opaque, to store with the call. */
+  calls: { name: string; args: string; state?: string }[];
   stop: "end_turn" | "max_tokens" | "refusal";
   /** Input tokens including cached ones; output tokens including reasoning. */
   usage: { input: number; output: number; cached: number };
@@ -106,10 +173,18 @@ export function toMessage(protocol: string, draft: Draft, messages: readonly Mes
     content.push({
       type: "thinking",
       thinking: draft.thinking,
-      signature: `${FOREIGN}${protocol}${draft.thinkingState ? ":" + draft.thinkingState : ""}`,
+      signature: sign(protocol, draft.thinkingState),
     });
   if (draft.text) content.push({ type: "text", text: draft.text, citations: null });
-  draft.calls.forEach((c, n) => content.push({ type: "tool_use", id: callId(messages, n, turn), name: c.name, input: parseArgs(c.args) }));
+  draft.calls.forEach((c, n) =>
+    content.push({
+      type: "tool_use",
+      id: callId(messages, n, turn),
+      name: c.name,
+      input: parseArgs(c.args),
+      ...(c.state ? { signature: sign(protocol, c.state) } : {}),
+    }),
+  );
   return {
     id: draft.id ?? `msg_${Date.now().toString(36)}`,
     type: "message",

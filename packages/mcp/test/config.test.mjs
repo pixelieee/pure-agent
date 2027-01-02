@@ -6,12 +6,17 @@ describe("declarations", () => {
   test("checkServer: names, transports, keys and value types", () => {
     assert.deepEqual(checkServer("github", { command: "npx", args: ["-y", "server"] }), []);
     assert.deepEqual(checkServer("docs", { url: "https://example.test/mcp", headers: { A: "b" }, timeouts: { callSec: 60 } }), []);
+    for (const type of ["http", "streamable-http", "streamableHttp"])
+      assert.deepEqual(checkServer("docs", { type, url: "https://example.test/mcp" }), []);
     const bad = checkServer("a__b", { command: "x", url: "http://y", args: "z", extra: 1, type: "sse", protocol: "2024" });
     assert.equal(bad.length, 6);
     assert.match(
       bad.join("\n"),
       /server name "a__b"[\s\S]*unknown key "extra"[\s\S]*SSE is not[\s\S]*either "command"[\s\S]*"args"[\s\S]*"protocol"/,
     );
+    assert.deepEqual(checkServer("web", { command: "c", askInPlan: ["open"] }), []);
+    for (const askInPlan of ["open", true, [1]])
+      assert.match(checkServer("web", { command: "c", askInPlan }).join(), /"askInPlan" must be a list of tool names/);
     assert.match(checkServer("ok", null).join(), /expected an object/);
     assert.equal(checkServer("x".repeat(33), { command: "c" }).length, 1);
     assert.equal(checkServer("trailing_", { command: "c" }).length, 1);

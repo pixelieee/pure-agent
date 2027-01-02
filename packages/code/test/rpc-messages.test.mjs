@@ -1,7 +1,9 @@
 // What `pure --rpc` does with side questions, messages answered at once, pictures and the checklist.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { api, client, start, tmp, toolThenDone } from "./cli-harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { api, client, jsonRun, start, tmp, toolThenDone } from "./cli-harness.mjs";
 
 /** A picture, as far as pure looks at it: the first bytes are a PNG's. */
 const data = Buffer.from("\x89PNG\r\n\x1a\n and more", "latin1").toString("base64");
@@ -50,6 +52,31 @@ describe("--rpc: side questions, pictures and the checklist", () => {
       assert.equal(sent.includes("You already replied") && sent.includes("On it."), !fail);
       await c.close();
     }
+  });
+
+  test("aside with stream: the words come before the whole answer, which is the same without it", async () => {
+    api.reply = (body) =>
+      JSON.stringify(body.messages.at(-1)).includes("main task continues")
+        ? { text: "On it." }
+        : toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } })(body);
+    const c = await client(["-C", tmp()]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    const lines = async (more) => {
+      c.send({ type: "aside", content: "and x?", req: "a", ...more });
+      const from = c.seen.length;
+      await c.until((l) => l.req === "a" && l.type !== "aside_text");
+      return c.seen.slice(from).filter((l) => l.req === "a");
+    };
+    const whole = { type: "aside", text: "On it.", tools: [], req: "a" };
+    const word = { type: "aside_text", delta: "On it.", req: "a" };
+    assert.deepEqual(await lines({}), [whole]);
+    assert.deepEqual(await lines({ stream: true }), [word, whole]);
+    assert.deepEqual(await lines({ stream: true, steer: true }), [word, { ...whole, steered: true }]);
+    assert.equal((await lines({ stream: 1 }))[0].message, '"stream" is true or false');
+    c.send({ type: "approve", id: "t1", allow: false });
+    await c.event("done");
+    await c.close();
   });
 
   test("pictures go to the model before the text, and bad ones are refused", async () => {
@@ -128,6 +155,51 @@ describe("--rpc: side questions, pictures and the checklist", () => {
     const p = start(["--checklist", "go"]);
     assert.equal(await p.exited, 2);
     assert.match(p.stderr(), /--checklist needs --rpc/);
+  });
+
+  test("--checklist: the model is reminded of the list, and to talk, only where it has the tool", async () => {
+    /** Whether a model that lists the folder four times is asked for a list. */
+    const asked = async (more = [], narrate) => {
+      const home = tmp();
+      if (narrate !== undefined) fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ narrate }));
+      let n = 0;
+      let said = "";
+      api.reply = (body) => {
+        said = JSON.stringify(body.messages);
+        return ++n <= 4 ? { tool: { id: `t${n}`, name: "ls", input: { path: "." } } } : { text: "done" };
+      };
+      const c = await client(["-C", tmp(), ...more], { PURE_HOME: home });
+      await c.run("go");
+      const has = c.ready.tools.includes("checklist");
+      await c.close();
+      assert.equal(n, 5);
+      return {
+        has,
+        asked: said.includes("sees no steps of this task yet"),
+        talks: /have not answered the user's message yet|sentence or two/.test(said),
+      };
+    };
+    const list = ["--checklist"];
+    assert.deepEqual(await asked(list), { has: true, asked: true, talks: true });
+    assert.deepEqual(await asked([...list, "--tools", "ls,read"]), { has: false, asked: false, talks: false });
+    // The setting goes first: turned off nothing asks for words, not the list's reminder either.
+    assert.deepEqual(await asked(list, false), { has: true, asked: true, talks: false });
+    assert.deepEqual(await asked([], true), { has: false, asked: false, talks: true });
+    // What a swarm's worker says is for its lead.
+    assert.deepEqual(await asked(["--worker"], true), { has: false, asked: false, talks: false });
+  });
+
+  test("a one-shot run that nobody reads along gets no reminder to talk, whatever the setting says", async () => {
+    const home = tmp();
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ narrate: true }));
+    let said = "";
+    api.reply = (body) => {
+      said += JSON.stringify(body.messages);
+      return { text: "done" };
+    };
+    await jsonRun(["-C", tmp(), "go"], { PURE_HOME: home });
+    assert.match(said, /"go"/);
+    assert.doesNotMatch(said, /answer first, before any call/);
   });
 
   test("--checklist: a sub-agent does not get the tool (#263)", async () => {

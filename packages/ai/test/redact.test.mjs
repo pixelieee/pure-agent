@@ -5,7 +5,9 @@ import { describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { AnthropicProvider, ChatProvider, ContextOverflowError, createProvider, ProviderError, ResponsesProvider } from "@pure-agent/ai";
 import { stubServer } from "../../../test/helpers.mjs";
-import { redactKey, redactValue } from "../dist/providers/redact.js";
+import { HEADER_MARK, inTurn, keyRemover, redactValue } from "../dist/providers/redact.js";
+
+const redactKey = (text, key) => keyRemover(key)(text);
 
 const KEY = "sk-test-Zq81mVx02LrT55bN";
 const MARK = "[API key]";
@@ -42,8 +44,8 @@ describe("no provider's errors show the key", () => {
       `compat: 401 ${hidden}`,
       "a body that is text; the model list",
     );
-    const cut = await failure(chat, { status: 400, body: `${"-".repeat(490)}${KEY}` });
-    assert.equal(cut.err.message, `compat: 400 ${"-".repeat(490)}${MARK}`, "not half a key where long text is cut");
+    const cut = await failure(chat, { status: 400, body: `${"-".repeat(495)}${KEY}, and more` });
+    assert.equal(cut.err.message, `compat: 400 ${"-".repeat(495)}${MARK}`, "not half a key, or half a mark, where long text is cut");
     assert.equal((await failure(chat, { sse: [{ error: { message: quoted, code: KEY } }] })).err.message, `compat: ${hidden}`);
     assert.equal((await failure(chat, { sse: [`no JSON ${KEY}`] })).err.message, `compat: unexpected stream data: no JSON ${MARK}`);
     const overflow = await failure(chat, { status: 400, body: { error: { message: `prompt is too long, ${KEY}` } } });
@@ -81,6 +83,17 @@ describe("no provider's errors show the key", () => {
       const long = { type: "error", error: { type: "invalid_request_error", message: `prompt is too long, ${KEY}` } };
       assert.ok((await failure(anthropic, { status: 400, body: long })).err instanceof ContextOverflowError);
     }
+  });
+
+  test("anthropic: the headers of the environment", async (t) => {
+    const before = process.env.ANTHROPIC_CUSTOM_HEADERS;
+    t.after(() => (before === undefined ? delete process.env.ANTHROPIC_CUSTOM_HEADERS : (process.env.ANTHROPIC_CUSTOM_HEADERS = before)));
+    process.env.ANTHROPIC_CUSTOM_HEADERS = `X-Trace: on\nAuthorization: Bearer ${KEY}\nX-Gate: gate-pass-71`;
+    const error = { type: "error", error: { type: "authentication_error", message: `trace on; got Bearer ${KEY} and gate-pass-71` } };
+    const make = (url) =>
+      new AnthropicProvider({ client: new Anthropic({ apiKey: "other-key-0", baseURL: url.replace(/\/v1$/, ""), maxRetries: 0 }) });
+    const { err } = await failure(make, { status: 401, body: error });
+    assert.equal(err.error.error.message, "trace on; got Bearer [header value] and [header value]");
   });
 
   test("anthropic: what the SDK prints about stream data that it can't parse", async (t) => {
@@ -137,6 +150,25 @@ describe("an endpoint's error of an unexpected shape keeps its words", () => {
     assert.ok(long.err instanceof ContextOverflowError);
   });
 
+  test("an error in a stream is retryable when it would be before the stream", async () => {
+    const busy = [{ code: "server_error" }, { type: "overloaded_error" }, { code: "rate_limit_exceeded" }, { code: 502 }, { code: "503" }];
+    const lasting = [{ code: "insufficient_quota", type: "rate_limit_error" }, { code: "invalid_prompt" }, { code: 400 }, { code: null }, {}];
+    for (const [errors, retryable] of [
+      [busy, true],
+      [lasting, undefined],
+    ])
+      for (const error of errors.map((e) => ({ message: "no", ...e })))
+        for (const [make, event] of [
+          [chat, { error }],
+          [responses, { type: "response.failed", response: { error } }],
+          [responses, { type: "error", error }],
+        ]) {
+          const { err } = await failure(make, { sse: [event] });
+          assert.ok(err instanceof ProviderError);
+          assert.equal(err.retryable, retryable, JSON.stringify(event));
+        }
+  });
+
   test("responses: `error` counts when it says something", async () => {
     for (const [event, message, code] of [
       [{ message: "top", code: "c", error: { type: "server_error" } }, "top", "c"],
@@ -166,7 +198,7 @@ describe("redactValue()", () => {
       headers: new Headers({ "x-echo": KEY, "x-id": "1" }),
       status: 401,
     });
-    assert.equal(redactValue(err, [undefined, KEY]), err);
+    assert.equal(redactValue(err, inTurn([keyRemover(undefined), keyRemover(KEY)])), err);
     assert.equal(err.cause, cause);
     assert.ok(!inspect(err, { depth: 10, showHidden: true }).includes(KEY));
     assert.deepEqual(err.error, { list: [hidden, 7, null], [MARK]: true });
@@ -183,8 +215,8 @@ describe("redactValue()", () => {
   });
 
   test("a key with a quote in it, or of digits, inside a body", () => {
-    assert.deepEqual(redactValue({ message: 'bad ab"cdefgh' }, ['ab"cdefgh']), { message: `bad ${MARK}` });
-    assert.deepEqual(redactValue({ key: 123456789012 }, ["123456789012"]), { key: MARK });
+    assert.deepEqual(redactValue({ message: 'bad ab"cdefgh' }, keyRemover('ab"cdefgh')), { message: `bad ${MARK}` });
+    assert.deepEqual(redactValue({ key: 123456789012 }, keyRemover("123456789012")), { key: MARK });
   });
 });
 
@@ -228,5 +260,30 @@ describe("redactKey()", () => {
 
   test("a short key only where it stands alone", () => {
     assert.equal(redacted("bad key abc: abcde, xabc (abc)", "abc"), `bad key ${MARK}: abcde, xabc (${MARK})`);
+    assert.equal(redacted("密钥abc错误, éabc", "abc"), `密钥${MARK}错误, éabc`);
+    assert.equal(redacted("密钥sk-t***55bN错误"), `密钥${MARK}错误`);
   });
+});
+
+test("a short key or header value that is alone in base64", () => {
+  for (const mark of [MARK, HEADER_MARK])
+    for (const secret of ["token", "s3cret-9"])
+      for (const form of ["base64", "base64url"]) {
+        const text = Buffer.from(secret).toString(form);
+        assert.equal(keyRemover(secret, mark)(`refused ${text}, not x${text.slice(0, 5)}`), `refused ${mark}, not x${text.slice(0, 5)}`);
+      }
+});
+
+test("the key in base64, wherever it stands in what was encoded", () => {
+  const key = "sk-proj-0123456789?~abcdef";
+  for (const user of ["", "a:", "me:", "you:"])
+    for (const after of ["", "\n", ":x"])
+      for (const form of ["base64", "base64url"]) {
+        const said = redactKey(`refused: Basic ${Buffer.from(user + key + after).toString(form)}.`, key);
+        assert.match(said, /^refused: Basic \S{0,6}\[API key\]\S{0,6}\.$/, `${user}|${after}|${form}: ${said}`);
+      }
+  assert.equal(
+    redactKey("an ordinary sentence, with aW4gYmFzZTY0IG9mIGl0cyBvd24= in it", key),
+    "an ordinary sentence, with aW4gYmFzZTY0IG9mIGl0cyBvd24= in it",
+  );
 });

@@ -1,8 +1,15 @@
 // The table of a swarm's workers: what each did and what it used. Shown when a task ends, and by /swarm.
+import { safe } from "../common/terminal-text.js";
 import { tokens } from "../config/providers.js";
-import type { WorkerInfo } from "../session/swarm.js";
+import type { WorkerInfo } from "../session/swarm-files.js";
 
 const count = (n: number): string => (n < 1000 ? String(n) : tokens(n));
+
+/** What a worker that is queued waits for: those before it that are not done, else room. */
+export function waitsFor(w: WorkerInfo, workers: readonly WorkerInfo[]): string {
+  const open = (w.after ?? []).filter((name) => workers.some((o) => o.name === name && o.state !== "done"));
+  return `waits for ${open.join(", ") || "room"}`;
+}
 
 /** The workers as a table: what each did and the tokens it took, then the total. */
 export function swarmTable(workers: readonly WorkerInfo[]): string[] {
@@ -22,7 +29,7 @@ export function swarmTable(workers: readonly WorkerInfo[]): string[] {
   }
   const rows = [
     ["worker", "role", "state", "turns", "new input", "cached", "output"],
-    ...workers.map((w) => cells(w.name, w.role, w.state, w)),
+    ...workers.map((w) => cells(w.name, safe(w.role), w.state === "queued" ? waitsFor(w, workers) : w.state, w)),
     ...(workers.length > 1 ? [cells("total", "", "", total)] : []),
   ];
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));

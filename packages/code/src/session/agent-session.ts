@@ -1,14 +1,11 @@
 // AgentSession: the one object every mode drives. It owns the agent and what it is made of (provider, model,
 // effort) and where the conversation is kept (a saved session under ~/.pure, or a --session file), so switching
 // models, resuming and saving work the same in the TUI, the plain REPL, print, JSON and RPC modes.
-import fs from "node:fs";
-import path from "node:path";
+
 import {
   AnthropicProvider,
   createProvider,
   fitEffort,
-  hasKey,
-  isNotice,
   resolveModel,
   splitModel,
   type CustomProviders,
@@ -16,36 +13,74 @@ import {
   type Env,
   type Provider,
   type ProviderName,
-  type TextBlock,
 } from "@pure-agent/ai";
 import {
+  addUsage,
   Agent,
   coreTools,
-  skillText,
+  emptyUsage,
+  spentBy,
   toJSONL,
+  usageOf,
   type AgentOptions,
   type CompactionRecord,
   type Content,
   type Envelope,
+  type Instructions,
   type LogEvent,
   type Run,
   type Skill,
   type Tool,
+  type Usage,
 } from "@pure-agent/core";
+import { inputTurn } from "../common/input-turn.js";
 import { replaceFile } from "../common/replace-file.js";
-import { cacheKey, readModelCache, writeModelCache, type ModelEntry } from "./model-cache.js";
-import { cutNotice, settled } from "./saved-log.js";
+import { strayPrefix, unusable } from "../config/providers.js";
+import type { ConfigNotes } from "../config/settings.js";
+import type { ModelEntry } from "./model-cache.js";
+import { ModelLists } from "./model-lists.js";
+import { cutNotice } from "./saved-log.js";
 import { SideQuestions } from "./side-questions.js";
+import { stepSaver, type StepSaver } from "./step-saver.js";
+import { withSkill } from "./skill-prompt.js";
 import { newId, replay, type SessionMeta, type SessionStore } from "./store.js";
+import type { PastWorkers } from "./swarm-earlier.js";
 import type { Swarm } from "./swarm.js";
-import { type MakeSwarm, SwarmMode } from "./swarm-mode.js";
+import { swarmFolder, SwarmMode } from "./swarm-mode.js";
+import { NoProvider } from "./no-provider.js";
 
-/** A provider's answer about its models: its list, or the cached one when it gave none. */
-type Answer = { list: ModelEntry[]; failed?: boolean };
+/**
+ * From this size of a conversation on (tokens) the model's window is looked up, as automatic compaction needs it: a window
+ * of 32,000 is nearly due then. A shorter task needs no model list, and most are.
+ */
+const LARGE = 16_000;
+
+/** All input tokens, those read from and written to the prompt cache included. */
+const inputOf = (u: Usage): number => u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
+/** How full the context was: the size of a request and its answer. */
+const contextOf = (u: Usage): number => inputOf(u) + u.outputTokens;
+
+type AgentSessionAgentOptions = Omit<AgentOptions, "model" | "effort" | "provider" | "log" | "compat" | "client">;
+
+/**
+ * Narrow construction-time view of an AgentSession passed to the `agent` factory.
+ * Call `agent()` only from runtime callbacks (tools, hooks); reading it during construction throws.
+ */
+export interface SessionHandle {
+  /** Current saved session id, or null until assigned. Safe to call during and after construction. */
+  id(): string | null;
+  /** Live Agent instance; throws if called before AgentSession construction finishes. */
+  agent(): Agent;
+  /** Emit a notice through the session's active notification handler. */
+  notify(text: string): void;
+}
+
+/** Makes a session's swarm, receiving the live AgentSession so callers need not close over a late-assigned variable. */
+export type SessionSwarm = (dir: string, past: PastWorkers, session: AgentSession) => { swarm: Swarm; tools: Tool[] };
 
 export interface AgentSessionOptions {
-  /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. */
-  agent: Omit<AgentOptions, "model" | "effort" | "provider" | "log" | "compat" | "client">;
+  /** What every agent of the session is made with: system prompt, tools, executor or cwd, gate, limits. May be a factory receiving a SessionHandle. */
+  agent: AgentSessionAgentOptions | ((session: SessionHandle) => AgentSessionAgentOptions);
   provider: ProviderName;
   /** The provider's API, from createProvider(provider, env); undefined for anthropic (the Agent's default). */
   api: Provider | undefined;
@@ -65,6 +100,8 @@ export interface AgentSessionOptions {
   modelCache?: string;
   /** The user's own providers, from their settings. */
   providers?: CustomProviders;
+  /** What the settings files say besides: a provider with a mistake in its entry is none, but its name is known. */
+  notes?: ConfigNotes;
   /** A conversation to continue: its log, and its id and creation time in the store when it came from there. */
   resume?: { log: LogEvent[]; id?: string; created?: number; draw?: boolean };
   /**
@@ -72,8 +109,10 @@ export interface AgentSessionOptions {
    * `exposure: "direct"` that are connected by then (McpHub.directTools). Later ones stay deferred.
    */
   direct?: () => Tool[];
+  /** What the next task's agent has otherwise than the one before, such as MCP tools once there are some. Asked before each. */
+  renew?: (session: AgentSession) => Partial<AgentOptions> | undefined;
   /** Makes the swarm for /swarm, --swarm and --rpc. Absent: the session has no swarm mode. */
-  swarm?: MakeSwarm;
+  swarm?: SessionSwarm;
   /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
   worker?: boolean;
 }
@@ -90,49 +129,45 @@ export class AgentSession {
   /** The saved session in use; null until the first task of an interactive session (or with --session). */
   id: string | null = null;
   created = Date.now();
-  /**
-   * Tells the user something about saving: a save that failed, or a conversation that moved to a new session.
-   * stderr by default; the TUI shows it as a note.
-   */
+  /** Tells the user of a save that failed, or of a conversation that moved to a new session: on stderr, in the TUI as a note. */
   notify: (text: string) => void = (text) => void process.stderr.write(`pure: ${text}\n`);
+  /** Tells the user, once in a task, that it can't be saved as it goes on. By default as `notify`. */
+  notSaved: (text: string) => void = (text) => this.notify(text);
+  /** Resolves once the input that came in during a save has been handled. The TUI sets its own, as its keys take longer. */
+  inputRead: () => Promise<void> = inputTurn;
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
-  private readonly base: AgentSessionOptions["agent"];
-  private readonly env: Env;
-  private readonly modelCache?: string;
+  private readonly base: AgentSessionAgentOptions;
+  /** The session's keys and base URLs; /provider adds to them. */
+  readonly env: Env;
   private readonly sessionOnly = new Set<string>();
   /** The user's own providers; /provider adds to them. */
   providers: CustomProviders;
+  private readonly notes?: ConfigNotes;
   /** A loaded log the front end should draw once (after -c, --resume or /resume). */
   private pendingReplay: LogEvent[] | null = null;
-  private catalog: Promise<ModelEntry[]> | null = null;
-  private catalogGeneration = 0;
-  private known: ModelEntry[] = [];
-  /** Each provider's own answer to the last models() call: its list, or the cached one when it gave none. */
-  private asked = new Map<string, Promise<Answer>>();
-  /** Counts the times that lists were put together: only the last one is published. */
-  private round = 0;
-  /** The providers that failed to answer. */
-  private failed = new Set<string>();
+  private readonly lists: ModelLists;
   /** The effort the agent was made with. */
   private sentEffort: Effort;
   /** Tasks and compactions that go on: the agent can't be replaced meanwhile. */
   private busy = 0;
   /** AgentSessionOptions.direct, until the first task takes it. */
   private direct?: () => Tool[];
+  private readonly renew: AgentSessionOptions["renew"];
 
   constructor(o: AgentSessionOptions) {
-    this.base = {
-      ...o.agent,
-      // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
-      compaction: o.agent.compaction === false ? false : { ...o.agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
-    };
     this.env = o.env;
     this.direct = o.direct;
-    if (o.swarm) this.swarmMode = new SwarmMode(o.swarm, (text) => this.notify(text));
+    this.renew = o.renew;
+    const makeSwarm = o.swarm;
+    if (makeSwarm)
+      this.swarmMode = new SwarmMode(
+        (dir, past) => makeSwarm(dir, past, this),
+        (text) => this.notify(text),
+      );
     this.worker = o.worker === true;
-    this.modelCache = o.modelCache;
     this.providers = { ...o.providers };
+    this.notes = o.notes;
     this.providerName = o.provider;
     this.providerWhy = o.providerWhy;
     this.effort = this.sentEffort = o.effort;
@@ -141,7 +176,32 @@ export class AgentSession {
     this.file = o.file;
     if (o.resume?.id) [this.id, this.created] = [o.resume.id, o.resume.created ?? Date.now()];
     if (o.resume?.draw) this.pendingReplay = o.resume.log;
+    this.lists = new ModelLists(o.modelCache, o.env, () => ({
+      name: this.providerName,
+      provider: this.agent.provider,
+      custom: this.providers,
+      // Not of a provider with settings for this session only, as others may share its key. A worker is not told which those are.
+      keep: !this.worker && !this.hasTemporaryProvider,
+    }));
+    let ready = false;
+    const handle: SessionHandle = {
+      id: () => this.id,
+      agent: () => {
+        if (!ready) throw new Error("AgentSession is still initializing");
+        return this.agent;
+      },
+      notify: (text) => this.notify(text),
+    };
+    const agent = typeof o.agent === "function" ? o.agent(handle) : o.agent;
+    this.base = {
+      ...agent,
+      // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
+      compaction: agent.compaction === false ? false : { ...agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
+    };
     this.agent = this.build(o.model, o.api, o.resume?.log);
+    this.lists.recall(o.model);
+    this.fitAgent();
+    ready = true;
   }
 
   get model(): string {
@@ -177,14 +237,12 @@ export class AgentSession {
   }
 
   /**
-   * Before the first task (or the rpc `ready` line): add the direct tools to this agent and to every agent the
-   * session makes later. Once; later calls do nothing.
+   * Before the first task: add the direct tools to this agent and to every agent the
+   * session makes later. Once; with none there yet, later tasks try again until the model has answered, or `last`.
    */
-  declareDirect(): void {
-    const take = this.direct;
-    if (!take) return;
-    this.direct = undefined;
-    const tools = take();
+  private declareDirect(last = false): void {
+    const tools = this.direct?.() ?? [];
+    if (last || tools.length) this.direct = undefined;
     if (!tools.length) return;
     this.base.tools = [...(this.base.tools ?? coreTools), ...tools];
     this.agent = this.agent.continueWith({ tools: this.base.tools });
@@ -201,9 +259,8 @@ export class AgentSession {
   startSwarm(): Swarm {
     if (this.swarm) return this.swarm;
     if (!this.swarmMode) throw new Error("this session has no swarm mode");
-    this.declareDirect(); // or it would put the plain tools back later
-    const { file, id, store } = this;
-    const { swarm, tools } = this.swarmMode.start(file ? `${path.resolve(file)}.swarm` : id ? path.join(store.dir, `${id}.swarm`) : undefined);
+    this.declareDirect(true); // or it would put the plain tools back later
+    const { swarm, tools } = this.swarmMode.start(this.agent.log, swarmFolder(this));
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
     this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
     return swarm;
@@ -235,41 +292,50 @@ export class AgentSession {
     return this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {};
   }
 
-  /**
-   * A run's events, with the conversation saved after its prompt and after each step, so that little is lost if the
-   * process is killed. Only while every call has its result, as a saved conversation must.
-   */
-  private async *saving(run: Run, agent: Agent): AsyncGenerator<Envelope> {
-    const due = (e: { type: string }) => e.type === "user" || e.type === "tool_result";
-    let saved = 0;
+  /** A run's events, with the conversation saved after its prompt and at each step. */
+  private async *saving(run: Run, saver: StepSaver): AsyncGenerator<Envelope> {
     for await (const env of run) {
       yield env;
-      if (env.agent !== agent.name || !due(env.event) || agent !== this.agent) continue;
-      const { log } = agent;
-      // The log may be ahead of the events: calls answered together are all in it by the first one's event, and saved once.
-      const n = log.filter(due).length;
-      if (n === saved || settled(log) < log.length) continue;
-      try {
-        if (this.write(log, true)) this.nameSaved();
-        saved = n;
-      } catch {
-        // A full disk, or on Windows a reader of the file (an editor, a scanner): the next one does it, or save() at the end.
+      if (env.event.type === "model_response") {
+        this.direct = undefined;
+        this.learnWindow(contextOf(usageOf(env.event.message))); // a sub-agent's too
       }
+      // It may go by a kept window that is too small.
+      if (env.event.type === "compaction_start") this.lists.learn();
+      saver.onEvent(env);
     }
   }
 
-  /** Start a task on the current agent. The conversation is saved as far as the returned run's events are read. */
+  /**
+   * Start a task on the current agent. The conversation is saved as far as the returned run's events are read, and before
+   * a call that may change something, also when they are not (see stepSaver).
+   */
   stream(content: Content): Run {
     this.declareDirect();
+    const other = this.renew?.(this);
+    if (other) {
+      Object.assign(this.base, other);
+      this.agent = this.agent.continueWith(other);
+    }
+    this.learnWindow(this.stats().context);
     this.fitAgent();
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
-    const run = this.agent.stream(this.worker ? content : this.invokeSkill(content));
+    const { agent } = this;
+    const saver = stepSaver(agent, {
+      write: (log) => {
+        if (agent === this.agent && this.write(log, true)) this.nameSaved();
+      },
+      failed: (err) => this.notSaved(`cannot save the conversation: ${(err as Error).message}. The task goes on, and pure tries again at each step.`),
+      inputRead: () => this.inputRead(),
+    });
+    const run = agent.stream(this.withSkill(content), { beforeTools: saver.beforeTools });
     this.busy++;
     const over = () => void this.busy--;
     run.result.then(over, over);
-    const { agent } = this;
-    return { send: run.send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, agent) };
+    /** A message for the running task may name a skill too. Throws, and sends nothing, when there is none of that name. */
+    const send: Run["send"] = (input) => run.send(input.type === "steer" ? { ...input, content: this.withSkill(input.content) } : input);
+    return { send, result: run.result, [Symbol.asyncIterator]: () => this.saving(run, saver) };
   }
 
   /** Side questions to this session's agent. */
@@ -280,15 +346,20 @@ export class AgentSession {
 
   /**
    * /compact: summarize the conversation so far and go on from the summary, the user's messages and its recent
-   * part; saved at once. `focus` says what the summary should keep. Throws with a message for the user.
+   * part; saved at once. `focus` says what the summary should keep; `signal` gives it up. Throws with a message for the user.
    */
-  async compact(focus?: string): Promise<CompactionRecord> {
+  async compact(focus?: string, signal?: AbortSignal): Promise<CompactionRecord> {
     if (!this.agent.log.some((e) => e.type === "model_response")) throw new Error("nothing to compact yet");
     this.fitAgent();
     this.busy++;
-    const rec = await this.agent.compact(focus?.trim() ? { instructions: focus.trim() } : {}).finally(() => this.busy--);
+    const rec = await this.agent.compact({ ...(focus?.trim() ? { instructions: focus.trim() } : {}), signal }).finally(() => this.busy--);
     this.save();
     return rec;
+  }
+
+  /** The instruction files as the next task will have them, read anew; undefined when this session reads none. */
+  async instructionFiles(): Promise<Instructions | undefined> {
+    return this.base.instructions?.(this.agent.executor);
   }
 
   /** The skills of this session, as given to its agents. */
@@ -303,15 +374,8 @@ export class AgentSession {
   }
 
   /** "/skill:name args" as the user's first text: the skill's instructions go with it. Throws for an unknown skill. */
-  private invokeSkill(content: Content): Content {
-    const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
-    const first = blocks.find((b) => b.type === "text" && !isNotice(b)) as TextBlock | undefined;
-    const m = first && /^\/skill:(\S+)\s*([\s\S]*)$/.exec(first.text.trim());
-    if (!m) return content;
-    const skill = this.agent.skills.find((s) => s.name === m[1]) as (Skill & { userInvocable?: boolean }) | undefined;
-    if (!skill) throw new Error(`no skill named ${m[1]} · /skills lists them`);
-    if (skill.userInvocable === false) throw new Error(`the skill ${m[1]} is for the model only`);
-    return [...blocks, { type: "text", text: skillText(skill, m[2]) }];
+  withSkill(content: Content): Content {
+    return this.worker ? content : withSkill(content, this.agent.skills);
   }
 
   /** A /rename before the session's first save: applied when it is saved. */
@@ -365,16 +429,19 @@ export class AgentSession {
     if (this.file) {
       // A worker's log is pure's own file; any other --session file is the user's, with the mode they give it.
       replaceFile(this.file, Buffer.from(toJSONL(log), "utf8"), { ...(this.worker ? { mode: 0o600 } : {}), orInPlace: !midTask });
+      this.swarm?.saved(log);
       return true;
     }
     if (!this.id || !log.length) return false;
     if (!this.store.save(this.id, log, this.label, this.created, midTask)) {
       let nextId = newId();
       while (!this.store.save(nextId, log, this.label, this.created, midTask)) nextId = newId();
-      const was = this.id;
+      const [was, from] = [this.id, swarmFolder(this)!];
       this.id = nextId;
+      this.swarmMode?.move(log, from, swarmFolder(this)!);
       this.notify(`session ${was} was changed by another pure; this conversation continues as session ${this.id}`);
     }
+    this.swarm?.saved(log);
     return true;
   }
 
@@ -423,6 +490,7 @@ export class AgentSession {
   /** The same conversation on another agent, from the next task. */
   private reconfigure(o: { model?: string; provider?: Provider }): void {
     this.agent = this.agent.continueWith(o);
+    this.lists.recall(this.agent.model);
     this.fitAgent();
   }
 
@@ -441,11 +509,24 @@ export class AgentSession {
     const { provider: given, model: id } = splitModel(arg, this.providers);
     const name = given ?? this.providerName;
     if (!id) throw new Error("which model? /model <id> or <provider>/<id>");
-    if (!fresh && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
+    const none = this.agent.provider instanceof NoProvider;
+    if (none && !given) throw new Error(`no provider is in use: name it too, as in <provider>/${id}`);
+    const has = { env: this.env, providers: this.providers, notes: this.notes };
+    const stray = given ? undefined : strayPrefix(id, name, has);
+    if (stray) throw new Error(stray);
+    if (!fresh && !none && name === this.providerName) return this.reconfigure({ model: this.providerName === "anthropic" ? resolveModel(id) : id });
+    const gap = unusable(name, has);
+    if (gap) throw new Error(`the ${name} provider can't be used: ${gap.why}`);
     // createProvider gives undefined for anthropic: build the Agent's default here, or the fork keeps the old provider.
     const provider = createProvider(name, this.env, this.providers) ?? new AnthropicProvider({ compat: this.compat });
     this.providerName = name;
     this.reconfigure({ model: name === "anthropic" ? resolveModel(id) : id, provider });
+  }
+
+  /** Use no provider until switchModel() names one. `none` says why, and `provider` and `model` are what was chosen. */
+  useNone({ provider, model, none }: { provider: ProviderName; model: string; none: NoProvider }): void {
+    this.providerName = provider;
+    this.reconfigure({ model, provider: none });
   }
 
   /** Set the effort. Returns the level used: the nearest one the model takes. `level` counts again with another model. */
@@ -460,20 +541,24 @@ export class AgentSession {
    * writes), and the size of the last request, which is how full the context is.
    */
   stats(): { tasks: number; turns: number; input: number; output: number; cacheRead: number; context: number } {
-    const n = { tasks: 0, turns: 0, input: 0, output: 0, cacheRead: 0, context: 0 };
+    const spent = emptyUsage();
+    const n = { tasks: 0, turns: 0, context: 0 };
     for (const e of this.agent.log) {
-      if (e.type === "done") n.tasks++;
+      spentBy(e, spent);
+      if (e.type === "done") {
+        n.tasks++;
+        for (const child of e.children ?? []) addUsage(child.usage, spent);
+      }
       if (e.type !== "model_response") continue;
-      const u = e.message.usage;
-      const read = u.cache_read_input_tokens ?? 0;
-      const input = u.input_tokens + read + (u.cache_creation_input_tokens ?? 0);
       n.turns++;
-      n.input += input;
-      n.output += u.output_tokens;
-      n.cacheRead += read;
-      n.context = input + u.output_tokens;
+      n.context = contextOf(usageOf(e.message));
     }
-    return n;
+    return { ...n, input: inputOf(spent), output: spent.outputTokens, cacheRead: spent.cacheReadTokens };
+  }
+
+  /** Get to know the provider's windows once a conversation is large. They count from the next request after the answer. */
+  private learnWindow(context: number): void {
+    if (context >= LARGE) this.lists.learn();
   }
 
   /** Keep model and effort changes in memory while the session has temporary provider settings. */
@@ -485,94 +570,28 @@ export class AgentSession {
   forgetModels(name: string, save: boolean): void {
     if (save) this.sessionOnly.delete(name);
     else this.sessionOnly.add(name);
-    this.catalogGeneration++;
-    this.round++;
-    this.catalog = null;
+    this.lists.forget();
+    this.lists.recall(this.agent.model);
   }
 
-  /**
-   * The models of the current provider, and of OpenAI and the user's own providers when their keys are set, for the model picker and
-   * the status line's context share. The lists from the last run come back at once when there are any (a cold
-   * list call takes seconds); the providers are asked again in the background either way, once per run, and a
-   * provider that fails to answer keeps its cached list. When the current provider failed to answer, or was not among
-   * them (after a switch), those that failed or were not asked are asked again.
-   */
+  /** The models that can be picked (see ModelLists.all). */
   models(): Promise<ModelEntry[]> {
-    if (this.catalog && this.asked.has(this.providerName) && !this.failed.has(this.providerName)) return this.catalog;
-    const before = this.catalog ? this.asked : undefined; // after a setup everyone is asked again
-    const round = ++this.round;
-    const custom = Object.keys(this.providers ?? {}).filter((n) => hasKey(n, this.env, this.providers));
-    const names = [this.providerName, ...["openai", ...custom].filter((n) => n !== this.providerName)];
-    const cache = readModelCache(this.modelCache);
-    const cached = names.flatMap((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
-    // Each list goes into the cache as it comes. With nothing cached, the picker waits for the current provider's
-    // list and then up to 3 s for the others; a slow one still lands in the cache for next time.
-    const lists: ModelEntry[][] = names.map((name) => cache[cacheKey(name, this.env, this.providers)] ?? []);
-    const failed = new Set<string>();
-    this.asked = new Map(names.map((name) => [name, (!this.failed.has(name) && before?.get(name)) || this.ask(name)]));
-    this.failed = new Set();
-    const each = [...this.asked].map(async ([name, answer], i) => {
-      const a = await answer;
-      lists[i] = a.list;
-      if (a.failed) failed.add(name);
-    });
-    const publish = (complete: boolean) => {
-      // Setup finished meanwhile: whoever still waits gets the new lists.
-      if (round !== this.round) return complete ? this.known : this.models();
-      this.known = lists.flat();
-      this.failed = failed;
-      if (complete) this.catalog = Promise.resolve(this.known);
-      return this.known;
-    };
-    const all = Promise.all(each).then(() => publish(true));
-    const fresh = each[0].then(() => Promise.race([all, new Promise((r) => setTimeout(r, 3000).unref?.())])).then(() => publish(false));
-    if (cached.length) this.known = cached;
-    this.catalog = cached.length ? Promise.resolve(cached) : fresh;
-    return this.catalog;
+    return this.lists.all();
   }
 
-  /** Ask one provider for its models, and cache them. */
-  private async ask(name: string): Promise<Answer> {
-    const gen = this.catalogGeneration;
-    const temporary = this.hasTemporaryProvider;
-    const key = cacheKey(name, this.env, this.providers);
-    const cached = readModelCache(this.modelCache)[key] ?? [];
-    try {
-      const p = name === this.providerName ? this.agent.provider : createProvider(name, this.env, this.providers);
-      const list = ((await p?.listModels?.(AbortSignal.timeout(15_000))) ?? []).map((m): ModelEntry => ({ ...m, provider: name }));
-      if (!list.length || gen !== this.catalogGeneration) return { list: cached };
-      // Read again: another provider's list may have come meanwhile.
-      if (!temporary) writeModelCache(this.modelCache, { ...readModelCache(this.modelCache), [key]: list });
-      return { list };
-    } catch {
-      return { list: cached, failed: true };
-    }
-  }
-
-  /**
-   * One provider's models. Unlike models(), it waits for that provider when the lists at hand have none of its models,
-   * as after its setup, when only other providers' lists are cached. Empty when it gives no list. `from`: the lists at
-   * hand, for a caller that has just got them.
-   */
-  async modelsOf(provider: string, from?: ModelEntry[]): Promise<ModelEntry[]> {
-    const listed = (from ?? (await this.models())).filter((m) => m.provider === provider);
-    const answer = this.asked.get(provider);
-    if (listed.length || !answer) return listed;
-    const gen = this.catalogGeneration;
-    const { list } = await answer;
-    // Set up again meanwhile: the answer may be another endpoint's.
-    if (gen !== this.catalogGeneration) return this.modelsOf(provider);
-    this.known = [...this.known.filter((m) => m.provider !== provider), ...list];
-    return list;
+  /** One provider's models (see ModelLists.of). */
+  modelsOf(provider: string, from?: ModelEntry[]): Promise<ModelEntry[]> {
+    return this.lists.of(provider, from);
   }
 
   /** The current provider for a request of another kind: what it learns there about a model does not change the agent's. */
   providerBeside(): Provider {
+    if (this.agent.provider instanceof NoProvider) return this.agent.provider;
     return createProvider(this.providerName, this.env, this.providers) ?? this.agent.provider;
   }
 
-  /** What the lists say about the current model, once they are in. */
-  modelInfo(): ModelEntry | undefined {
-    return this.known.find((m) => m.provider === this.providerName && m.id === this.agent.model);
+  /** What the lists say about a model, the current one by default, once they are in. */
+  modelInfo(provider = this.providerName, id = this.agent.model): ModelEntry | undefined {
+    return this.lists.info(id, provider);
   }
 }

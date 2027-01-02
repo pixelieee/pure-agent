@@ -17,7 +17,7 @@ const FILES = [".git", ".mcp.json", ".pre-commit-config.yaml", "lefthook.yml", "
 export interface ProtectedPathsOptions {
   /** More names, protected as a directory or a file at any depth (the user's `protectedPaths`). */
   extra?: string[];
-  /** pure's own directory ($PURE_HOME): protected when it lies inside the working directory. */
+  /** pure's own directory ($PURE_HOME): protected when it lies inside the working directory, and its memory files always. */
   home?: string;
   /** While this returns true, nothing is protected (--yolo, the TUI's yolo mode). */
   off?: () => boolean;
@@ -83,7 +83,11 @@ export function matchProtected(cwd: string, p: string, opts: ProtectedPathsOptio
   }
   if (opts.home) {
     const home = realTail(path.resolve(opts.home));
-    if (inside(realCwd, home) && inside(home, resolved)) return { rel, name: path.relative(realCwd, home).split(path.sep).join("/") };
+    const own = path.relative(home, resolved).split(path.sep);
+    if (inside(realCwd, home) && inside(home, resolved))
+      return { rel, name: path.relative(realCwd, home).split(path.sep).join("/") || "pure's own folder" };
+    // pure may run in a folder of its own directory: what is remembered there, or for all projects, is written by the user.
+    if (["memory.md", "projects"].includes(norm(own[0]!))) return { rel, name: own[0]! };
   }
   return undefined;
 }

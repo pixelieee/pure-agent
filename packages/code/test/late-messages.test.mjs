@@ -31,12 +31,16 @@ describe("LateMessages", () => {
   test("drop: what was sent before goes nowhere, and holds nothing up any more (#262)", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] }); // the first answer never times out
     const { given, late } = collect();
+    assert.equal(late.waiting, false);
     void late.pass(text("a"), never);
     const behind = late.pass(text("b"), answers("b"));
+    assert.equal(late.waiting, true);
     late.drop();
+    assert.equal(late.waiting, false);
     assert.deepEqual(await behind, { answer: "b", steered: false });
     assert.deepEqual(await late.pass(text("c"), answers("c")), { answer: "c", steered: true });
     assert.deepEqual(given, ["answered c"]);
+    assert.equal(late.waiting, false);
   });
 });
 
@@ -50,7 +54,7 @@ test("the model's reply can't end the notice that quotes it, nor start one (#262
  * A client whose task waits for the API, with one message sent to be answered at once. `task(reply)` and `answer(reply)`
  * let the two requests go on; `tasks` has the last message of each request that is not an answer.
  */
-async function busy(content = "rename it too", args = ["-C", tmp()]) {
+async function busy(content = "rename it too", args = ["-C", tmp()], env = undefined) {
   const held = {};
   const asked = {};
   const tasks = [];
@@ -61,7 +65,7 @@ async function busy(content = "rename it too", args = ["-C", tmp()]) {
     if (kind === "task" && tasks.push(last) > 1) return { text: "done" };
     return new Promise((r) => ((held[kind] = r), asked[kind]()));
   };
-  const c = await client(args);
+  const c = await client(args, env);
   c.send({ type: "prompt", content: "go" });
   await both[0];
   c.send({ type: "aside", content, steer: true, req: "late" });
@@ -79,6 +83,27 @@ describe("aside with steer", () => {
     await c.event("done");
     assert.equal(tasks.length, 2);
     assert.match(tasks[1], /You already replied.*On it\..*rename it too/);
+    await c.close();
+  });
+
+  test("a message that a hook refused does not start a task afterwards", async () => {
+    const home = tmp();
+    const script = path.join(home, "guard.mjs");
+    fs.writeFileSync(
+      script,
+      'let s = ""; for await (const d of process.stdin) s += d; if (JSON.parse(s).prompt.includes("hunter2")) { console.error("a secret"); process.exit(2); }',
+    );
+    const hooks = { UserPromptSubmit: [{ hooks: [{ type: "command", command: [process.execPath, script] }] }] };
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ hooks }));
+    const { c, tasks, task, answer, reply } = await busy("my password is hunter2", ["-C", tmp()], { PURE_HOME: home });
+    answer({ text: "On it." });
+    assert.equal((await reply()).steered, true);
+    task({ text: "done" });
+    const refused = await c.until((l) => l.event?.type === "hook" && l.event.block);
+    assert.equal(refused.event.steer, true);
+    await c.event("done");
+    assert.equal((await c.ask({ type: "state" })).running, false);
+    assert.equal(tasks.length, 1);
     await c.close();
   });
 
@@ -133,6 +158,65 @@ describe("aside with steer", () => {
     assert.equal((await reply()).steered, true);
     await c.event("done");
     assert.match(tasks[1], /Run the deploy script/);
+    await c.close();
+  });
+
+  test("of two messages that the task did not take, the second keeps the instructions of its skill", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: Deploys.\n---\nRun the deploy script.\n");
+    const { c, tasks, task, answer, reply } = await busy("plain words", ["-C", cwd]);
+    answer({ text: "On it." });
+    await reply();
+    api.reply = (body) => (JSON.stringify(body.messages.at(-1)).includes("quick first reply") || tasks.push(JSON.stringify(body)), { text: "ok" });
+    assert.equal((await c.ask({ type: "aside", content: "/skill:deploy b", steer: true })).steered, true);
+    task({ status: 400, error: "no" });
+    await c.event("done");
+    const said = tasks.at(-1);
+    assert.match(said, /plain words/);
+    assert.match(said, /Run the deploy script/);
+    await c.close();
+  });
+
+  test("of messages that the task did not take, one whose skill is gone is an error, and the next goes on once", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: Deploys.\n---\nRun the deploy script.\n");
+    const { c, tasks, task, answer, reply } = await busy("message one", ["-C", cwd], { PURE_HOME: tmp() });
+    answer({ text: "On it." });
+    await reply();
+    api.reply = (body) => (JSON.stringify(body.messages.at(-1)).includes("quick first reply") || tasks.push(JSON.stringify(body)), { text: "ok" });
+    for (const content of ["/skill:deploy message two", "message three"]) await c.ask({ type: "aside", content, steer: true });
+    assert.equal((await c.ask({ type: "enable_skill", name: "deploy", enabled: false })).type, "skills");
+    task({ status: 400, error: "no" });
+    assert.match((await c.until((l) => l.type === "error" && /skill/.test(l.message))).message, /no skill named deploy/);
+    await c.event("done");
+    await c.ask({ type: "state" });
+    const said = c.seen.filter((l) => l.event?.type === "user").map((l) => JSON.stringify(l.event.content));
+    assert.equal(said.filter((s) => s.includes("message three")).length, 1);
+    assert.equal(said.filter((s) => s.includes("message two")).length, 0);
+    assert.equal((await c.ask({ type: "state" })).running, false);
+    await c.close();
+  });
+
+  test("a skill that a message to the running task names goes with its instructions, and one that is not there is an error", async () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, ".agents/skills/deploy"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".agents/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: Deploys.\n---\nRun the deploy script.\n");
+    api.reply = toolThenDone({ id: "t1", name: "write", input: { path: "x.txt", content: "x" } });
+    const c = await client(["-C", cwd]);
+    c.send({ type: "prompt", content: "go" });
+    await c.event("approval_request");
+    c.send({ type: "steer", content: "/skill:nope" });
+    assert.match((await c.until((l) => l.type === "error")).message, /no skill named nope/);
+    assert.match((await c.ask({ type: "aside", content: "/skill:nope", steer: true })).message, /no skill named nope/);
+    c.send({ type: "steer", content: "/skill:deploy to staging" });
+    c.send({ type: "approve", id: "t1", allow: false });
+    const said = (await c.until((l) => l.event?.type === "user" && l.event.steer)).event.content;
+    assert.equal(said[0].text, "/skill:deploy to staging");
+    assert.match(said[1].text, /Run the deploy script/);
+    await c.event("done");
+    assert.equal(c.seen.filter((l) => l.event?.type === "user").length, 2, "what was refused is in no task");
     await c.close();
   });
 

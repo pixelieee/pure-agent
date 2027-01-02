@@ -83,7 +83,7 @@ const agent = new Agent({
 | Event | When | A hook may |
 |---|---|---|
 | `SessionStart` | Before the first prompt of a session (`source`: `startup` or `resume`) | add context |
-| `UserPromptSubmit` | Before a prompt reaches the model | refuse it (the run ends `blocked`, nothing logged but the hook), add context |
+| `UserPromptSubmit` | Before a prompt reaches the model, also a `steer` (`steer: true`) | refuse it (nothing logged but the hook; the run ends `blocked`, or goes on without the `steer`), add context |
 | `PreToolUse` | After the input is validated, before approval; for every tool, `read` ones too | refuse, rewrite the input (validated again), `ask`, add context |
 | `PostToolUse`, `PostToolUseFailure` | After a call ran, by whether it failed | add context |
 | `Stop` | When the model ends its turn | `block`: keep going, with the reason as the next input; 8 times in a row at most (`stopHookCap`) |
@@ -113,7 +113,8 @@ repository root (`CLAUDE.md` where a directory has no `AGENTS.md`), and the user
 32 KiB budget. They are read at the first run into the end of the system prompt and stay there, so the request
 prefix never changes; a file edited later is sent as an `instructions` notice at the next run, and a resumed
 log keeps its snapshot. Each read is an `instructions` log event. Any `InstructionLoader` works:
-`(executor, signal) => Promise<{ files, skipped }>`.
+`(executor, signal) => Promise<{ files, skipped }>`. A file with `kind: "memory"` is given after the others in a section of its
+own, as notes from earlier that may be out of date, not as orders.
 
 ### Skills
 
@@ -126,12 +127,43 @@ the app's job.
 ### Deferred tools
 
 Some tools are too many to declare in every request: an MCP server can bring dozens. Pass them as
-`deferred: { list(), get(name), instructions?() }` and the agent adds two tools. `tool_search` returns the
+`deferred: { list(), get(name), instructions?(), unavailable?() }` and the agent adds two tools. `tool_search` returns the
 schemas of the tools the model names (`"select:a,b"`) or that match its keywords; `tool_call` runs one with
 `{ name, arguments }`. The names, with short descriptions, are listed at the end of the system prompt at the
 first model turn; tools added or removed later reach the model as a notice before its next turn, so the request
 prefix never changes. A `tool_call` is validated against the named tool's schema, and hooks, approval and the
 log see that tool and its arguments, as if it were declared. Connecting to servers is the app's job.
+
+### Background commands
+
+By default `shell` waits for its command and kills it when its time is up. `BackgroundCommands` lets commands go on beside the
+agent's turns:
+
+```ts
+const commands = new BackgroundCommands({ dir: () => outputFolder });
+const agent = new Agent({ tools: [read, write, edit, ...commands.tools], background: commands });
+```
+
+- `commands.tools` has a `shell` that takes `background` and `service`, `shell_output` (the state, and what is new in the output;
+  it waits up to 60 seconds for the end first) and `shell_stop`.
+- A command that has not ended after `timeout_seconds` (120) goes on in the background instead of being killed.
+- When one ends, the model gets a notice: how it ended, how long it took, and the last 20 lines it printed. A run whose model has
+  ended its turn waits for that. No notice comes for an end that `shell_output` or `shell_stop` has already shown.
+- A `service` does not end by itself: no run waits for it, and it goes on after the run. An interrupt, `stopCommand(id)` and
+  `close()` stop it.
+- At most 8 can be started at once. One that is no service is stopped after an hour, or after its `timeout_seconds`.
+- All of the output, up to 50 million characters for each command, is in a file in `dir`. Without `dir` there are no files.
+- `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
+- After a compaction the model is told again what is running.
+- A sub-agent's commands run to their end, or are killed when their time is up, and it can't look at the others. A fork does not
+  get the parent's `background`. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not
+  replaced: wrap what it returns.
+- A `PostToolUse` hook sees the result of the call, not what a command prints after it went to the background. The end runs no hook.
+- An executor has to end the command itself, and what it started, when `signal` aborts. One that does not call `onOutput` shows the
+  output only at the end.
+- Call `close()` when the conversation is over: until then a service keeps the process running. Whatever still runs when the process exits is killed. For a conversation that goes on
+  from a saved log, `cutOff(log)` is a notice that names the commands whose end nobody knows.
+- `joinBackgrounds(commands, other)` makes one `background` of several.
 
 ### Compaction
 
@@ -160,9 +192,10 @@ set on the top-level agent:
 - **Concurrency:** `maxConcurrent` (default 4) of the top level's sub-agents run at once; the rest wait.
 - **Result:** a sub-agent that stops before `end_turn` is an error result with the reason first; no text gets a
   short summary; an answer over `maxResultChars` keeps its end.
-- **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`.
+- **Usage:** a sub-agent's usage is added to the caller's `RunResult.usage` and listed in `children`, with its provider, its
+  model and the time it ended.
 - **Events:** `subagent_start` and `subagent_end` bracket its events, also when the sub-agent's run fails (`stopReason: "error"`, with `error` and the usage it had). `ToolContext.depth` says how deep a call is.
-- **Live output:** a tool calls `ToolContext.output(text)` to show what it is producing while it runs; it goes out as `tool_output` live events (never to the model or the log). The shell tool streams stdout and stderr this way, through `Executor.exec`'s `onOutput`.
+- **Live output:** a tool calls `ToolContext.output(text)` to show what it is producing while it runs; it goes out as `tool_output` live events (never to the model or the log). The shell tool streams stdout and stderr this way, through `Executor.exec`'s `onOutput`. The events of one call stop, and say so, after 1,000,000 characters.
 
 ### A tool of your own
 
@@ -196,11 +229,11 @@ an error result; any other exception is a bug.
 | Member | What it does |
 |---|---|
 | `new Agent(options)` | See the options below |
-| `run(input, { onEvent?, signal? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
-| `stream(input, { signal? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result` |
+| `run(input, { onEvent?, signal?, beforeTools? })` | Run a task to the end; resolves with `{ result, stopReason, turns, usage }` |
+| `stream(input, { signal?, beforeTools? })` | Start a task; returns a `Run`: an async iterable of envelopes, plus `send(input)` and `result`. `beforeTools(tools)` is awaited each time tools are about to run, once the calls of the answer are checked and approved, for example to save the log first: once for tools that run together, and for each one of those that run in turn. When it throws, none of the rest runs and the run fails. It is not called for a sub-agent's tools |
 | `fork(overrides)` | A new agent with the same options, the same executor and provider, and an empty log; pass `log` to carry a conversation over. It answers in text: the output schema is not inherited |
 | `continueWith(overrides)` | The same conversation on a new configuration (model, effort, tools) for the next task: a fork with this log and output schema that takes over the notices not yet sent. A session that has started does not start again: no `SessionStart` hook runs, new ones included |
-| `asTool({ name, description })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools |
+| `asTool({ name, description, count? })` | This agent as a tool another agent can call (a sub-agent); its permission is the highest of its tools. `count` gives the number of a run for its path, when several tools share a name |
 | `notice(text, source?)` | Add context for the model's next turn without touching what was already sent (see below) |
 | `end(reason?)` | End the session: run `SessionEnd` hooks |
 | `compact({ instructions?, signal? })` | Summarize the conversation and start a new epoch; resolves with the `compaction` record, throws when it fails |
@@ -218,13 +251,13 @@ an error result; any other exception is a bug.
 | `executor` / `cwd` | A `LocalExecutor` at `cwd` (default `process.cwd()`) |
 | `canUseTool` | Allow every call; `"ask"` or a function to gate `write` and `exec` calls |
 | `hooks`, `stopHookCap` | None; 8 |
-| `background` | None. Work beside the agent's turns (`Background`: `take()`, `wait(signal)`, `stop()`): its reports reach the model as notices, the run waits for them when the model ends its turn, and stops the work when it ends for another reason |
+| `background` | None. Work beside the agent's turns (`Background`: `take()`, `wait(signal)`, `stop()`): its reports reach the model as notices, the run waits for them when the model ends its turn, and stops the work when it ends for another reason. `remind()`, which may be left out, says after a compaction what is going on. `BackgroundCommands` is one |
 | `instructions` | None. `agentsMd(opts?)` reads `AGENTS.md` files |
 | `skills`, `skillBudgetTokens` | None; 2,000 |
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |
 | `compaction` | On, window unknown: `{ contextWindow?, reserveTokens?, keepTokens?, prompt? }`, or `false` |
 | `maxDepth`, `maxConcurrent`, `maxResultChars` | 1, 4, 32000: sub-agents can't start their own; 4 run at once; longer answers are cut to their end |
-| `maxTurns`, `maxTokens` | 100 model turns per run; 64000 output tokens per turn |
+| `maxTurns`, `maxTokens` | No limit of model turns per run, so set one for a run that nobody watches; 64000 output tokens per turn |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |
 | `showThinking`, `fallbacks`, `compat` | `true`, `true`, `false` |
@@ -235,10 +268,10 @@ an error result; any other exception is a bug.
 | Export | What it is |
 |---|---|
 | `Run` | `AsyncIterable<Envelope>`, `send(input)`, `result` |
-| `Input` | `steer` (a message at the next step), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
+| `Input` | `steer` (a message at the next step; `by?` says in the log who wrote it), `notice` (`content`, `source?`), `approve` (`id`, `allow`, `reason?`), `interrupt` |
 | `Envelope` | `{ seq, agent, time, event }` |
-| `LogEvent` | Durable: `user`, `model_response`, `tool_result`, `notice`, `hook`, `approval`, `retry` and `failure` (with `time`; never shown to the model), `done` |
-| `LiveEvent` | Progress: `text`, `thinking`, `tool_call`, `approval_request`, `fallback` |
+| `LogEvent` | Durable: `user`, `model_response`, `partial_response` (the text of an answer that was cut off), `tool_result`, `notice`, `hook`, `approval`, `retry` and `failure` (with `time`; never shown to the model), `done` |
+| `LiveEvent` | Progress: `text`, `thinking`, `call_writing`, `call_written`, `tool_call`, `approval_request`, `fallback` |
 | `RunResult`, `StopReason` | `end_turn`, `max_tokens`, `max_turns`, `refusal`, `interrupted`, `blocked` |
 | `fold`, `apply`, `toJSONL`, `fromJSONL` | Rebuild messages from a log; read and write logs as JSON Lines |
 | `outputText` | A tool output as display text (`[image]` per image) |
@@ -258,20 +291,22 @@ The event format is documented for users in [JSON and RPC](../code/docs/json-and
 |---|---|
 | `read`, `write`, `edit`, `shell`, `ls`, `glob`, `grep` | The built-in tools |
 | `coreTools`, `allTools`, `readOnlyTools`, `toolsByName` | Sets of them |
-| `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and in parallel; `write` and `exec` pass the gates and run in order |
+| `BackgroundCommands` | [Shell tools whose commands may go on](#background-commands) beside the agent's turns; `CommandInfo` describes one command |
+| `Tool`, `ToolContext`, `ToolError`, `Permission` | Writing your own: `read` tools run without approval and, next to each other, in parallel; `write` and `exec` pass the gates and run one at a time, as do `read` tools with `mayChange` |
 | `ToolOutput` | What `run` returns: text, or text and image blocks. Anthropic gets the blocks as they are; OpenAI-style APIs get the text (an `[image]` line per image) with the images in a user message after it |
 | `validate(schema, value)` | The JSON Schema subset tool inputs are checked against |
-| `walk`, `globToRegExp`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
+| `walk`, `globMatcher`, `matchesGlob`, `pathOf`, `relPath`, `truncate` | Helpers the built-in tools use |
 
 The file tools keep encoding, BOM, line endings and the final newline, and refuse files that are not UTF-8. `edit`
 matches a snippet whether its lines end in LF or CRLF, and each line keeps its own ending, also in a file that mixes them.
+`write` keeps CRLF when every line of the old file ended in it, and says so, but not for a script that starts with `#!`; over a file that mixes them it writes what it is given.
 
 ### Executors
 
 | Export | What it is |
 |---|---|
-| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists` |
-| `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another, by path or by its name on PATH) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree |
+| `Executor` | Where tools act: `cwd`, `platform`, `shell`, `exec` (with `onOutput` for output as it comes), `resolve`, `readFile`, `writeFile`, `list`, `exists`, and optionally `lock`, which keeps other agents from a file while a tool changes it |
+| `LocalExecutor(cwd, { passSecrets, shell })` | This machine. File access is confined to `cwd`, symlinks included. Shell commands run in bash (on Windows Git Bash, else Windows PowerShell; `shell` picks another, by path or by its name on PATH) with credential-like variables removed from their environment unless `passSecrets` names them; a timeout or interrupt kills the whole process tree (on Windows not a process whose parent had already ended, unless Git Bash's own process table still links it) |
 
 `LocalExecutor` confines file tools, not shell commands. It is not a sandbox; see
 [Permissions and security](../code/docs/permissions-and-security.md). For isolation, implement `Executor`

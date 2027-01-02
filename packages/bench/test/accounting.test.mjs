@@ -88,6 +88,8 @@ test("observe retries and failures without changing the stream or recording mess
   const dir = fixture([]);
   const events = [
     { type: "retry", reason: "private" },
+    { type: "call_writing", index: 0, name: "read", delta: '{"path":"a"}' },
+    { type: "call_written", index: 0, name: "read", input: { path: "a" } },
     { type: "thinking", delta: "private" },
     { type: "text", delta: "private" },
   ];
@@ -124,4 +126,21 @@ test("observe retries and failures without changing the stream or recording mess
   assert.equal(calls[1].model, "m-1");
   assert.ok(calls[1].ttft >= calls[1].start && calls[1].ttft <= calls[1].end);
   assert.equal(writeAccounting(dir, [{ ...tasks[0], start: calls[0].start, end: calls[2].end }]).totalUsd, "unknown");
+
+  const toolOnlyDir = fixture([]);
+  const toolOnly = recordRequests(
+    {
+      name: "fake",
+      async sample(_req, stream) {
+        stream.emit({ type: "call_writing", index: 0, name: "read", delta: '{"path":"a"}' });
+        stream.emit({ type: "call_written", index: 0, name: "read", input: { path: "a" } });
+        return response;
+      },
+    },
+    toolOnlyDir,
+    "a",
+  );
+  await toolOnly.sample(request, { signal: ctx.signal, emit: () => {} });
+  const [toolOnlyCall] = fs.readFileSync(path.join(toolOnlyDir, "log.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(toolOnlyCall.ttft, null);
 });

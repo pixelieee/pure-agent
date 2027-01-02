@@ -29,7 +29,7 @@ In scope: anything that lets a model, a repository or another program do more th
 | Area | Examples |
 |---|---|
 | Executor | A file tool reading or writing outside the working directory (paths, symlinks, junctions, dangling links); a command that outlives an interrupt or timeout |
-| Permissions | A `write` or `exec` call that runs without approval in `ask` or `plan` mode; an "always" rule that allows more than it shows; a sub-agent that escapes its caller's gate; an RPC approval that is taken from anything but a literal `true` |
+| Permissions | A `write` or `exec` call that runs without approval in `ask` or `plan` mode, other than the commands that `plan` is documented to run; an "always" rule that allows more than it shows; a sub-agent that escapes its caller's gate; an RPC approval that is taken from anything but a literal `true` |
 | Secrets | A key or token reaching the model, a shell command, the session log, the terminal or an error message, other than through `--pass-env`; credentials files with wider permissions than documented |
 | Terminal | Model or tool output that moves the cursor, changes the title, writes the clipboard, or draws a fake approval prompt |
 | Settings | A project's `.pure/config.json` or other repository content that changes what runs without asking beyond what the documentation describes |

@@ -5,13 +5,17 @@
 // send the main key (`fallback`): Alt+M for Shift+Tab, which some Windows consoles swallow, and `\` then
 // Enter for Shift+Enter, which legacy terminals send as plain Enter.
 //
-// No Alt+Enter: Windows Terminal takes it for full screen. To interrupt and send, press Enter twice: the
-// first queues the message, the second (on the now empty input) stops the task and sends the queue at once.
+// Enter while a task runs does what the `enterWhileRunning` setting says: put the message into the task, or queue it.
+// Ctrl+Enter does the other.
+//
+// No Alt+Enter: Windows Terminal takes it for full screen. To interrupt and send, press Enter twice: the second one (on
+// the now empty input) stops the task and sends at once what still waits.
 import type { Key } from "@pure-agent/tui";
+import type { EnterWhileRunning } from "../../config/settings.js";
 
 export type Intent =
   | "send"
-  | "steer"
+  | "send-other"
   | "interrupt-send"
   | "newline"
   | "stop"
@@ -29,8 +33,8 @@ export interface Binding {
   intent: Intent;
   /** The key as written in hints: `ctrl+enter`, `↑`, `?`. */
   key: string;
-  /** What it does, for the `?` sheet. */
-  does: string;
+  /** What it does, for the `?` sheet; by the `enterWhileRunning` setting where that changes it. */
+  does: string | Record<EnterWhileRunning, string>;
   /** Another key for an intent whose main key some terminals cannot send. */
   fallback?: true;
   /** Shown on terminals that can (`kitty`) or cannot (`legacy`) tell Ctrl+Enter and Shift+Enter from Enter. */
@@ -42,8 +46,8 @@ export interface Binding {
 }
 
 export const KEYMAP: readonly Binding[] = [
-  { intent: "send", key: "enter", does: "send · queue if busy", editor: true },
-  { intent: "steer", key: "ctrl+enter", does: "steer if busy", only: "kitty" },
+  { intent: "send", key: "enter", does: { steer: "send · into the task if busy", queue: "send · queue if busy" }, editor: true },
+  { intent: "send-other", key: "ctrl+enter", does: { steer: "queue if busy", queue: "into the task if busy" }, only: "kitty" },
   { intent: "interrupt-send", key: "enter enter", does: "interrupt & send if busy", editor: true },
   { intent: "newline", key: "shift+enter", does: "newline", editor: true, only: "kitty" },
   { intent: "newline", key: "\\ enter", does: "newline", editor: true, fallback: true, only: "legacy" },
@@ -80,15 +84,15 @@ const shown = (b: Binding, legacy: boolean) => !b.only || b.only === (legacy ? "
 const keyOf = (intent: Intent, legacy: boolean) => KEYMAP.find((b) => b.intent === intent && shown(b, legacy))?.key;
 
 /** The `?` sheet: key and what it does. `legacy`: the terminal cannot tell Ctrl/Shift+Enter from Enter. */
-export function shortcuts(legacy = false): [string, string][] {
-  return KEYMAP.filter((b) => !b.unlisted && shown(b, legacy)).map((b) => [b.key, b.does]);
+export function shortcuts(legacy = false, enter: EnterWhileRunning = "steer"): [string, string][] {
+  return KEYMAP.filter((b) => !b.unlisted && shown(b, legacy)).map((b) => [b.key, typeof b.does === "string" ? b.does : b.does[enter]]);
 }
 
 /**
- * Keys while a task runs, longest first; `legacy` as for shortcuts (no steer key there). `waiting`: the agent only
- * waits for its swarm's workers, so Enter sends at once.
+ * Keys while a task runs, longest first; `legacy` as for shortcuts (no Ctrl+Enter there), `enter` the setting.
+ * `waiting`: the agent only waits for its swarm's workers, so Enter sends at once. `queued`: a message is in the queue.
  */
-export function busyKeys(legacy = false, waiting = false): [string, string][][] {
+export function busyKeys(legacy = false, waiting = false, enter: EnterWhileRunning = "steer", queued = false): [string, string][][] {
   if (waiting)
     return [
       [
@@ -96,21 +100,17 @@ export function busyKeys(legacy = false, waiting = false): [string, string][][] 
         [keyOf("stop", legacy)!, "stop the swarm"],
       ],
     ];
-  const queue: [string, string] = [keyOf("send", legacy)!, "queue"];
+  const say = (what: EnterWhileRunning, long: boolean) => (what === "steer" ? "send to the task" : long ? "queue for after" : "queue");
+  const send = (long: boolean): [string, string] => [keyOf("send", legacy)!, say(enter, long)];
+  const otherKey = keyOf("send-other", legacy);
+  const other: [string, string][] = otherKey ? [[otherKey, say(enter === "steer" ? "queue" : "steer", false)]] : [];
   const stop: [string, string] = [keyOf("stop", legacy)!, "stop"];
-  const steer = keyOf("steer", legacy);
-  const edit: [string, string] = [keyOf("history", legacy)!, "edit queued"];
-  const now: [string, string] = [keyOf("interrupt-send", legacy)!, "send now"];
-  if (!steer)
-    return [
-      [queue, now, stop, edit],
-      [queue, now, stop],
-      [queue, stop],
-    ];
+  const now: [string, string] = [keyOf("interrupt-send", legacy)!, "stop & send"];
+  const edit: [string, string][] = queued ? [[keyOf("history", legacy)!, "edit queued"]] : [];
   return [
-    [[queue[0], "queue for after"], now, [steer, "steer now"], stop, edit],
-    [queue, now, [steer, "steer"], stop, edit],
-    [queue, now, [steer, "steer"], stop],
-    [queue, [steer, "steer"], stop],
+    [send(true), now, ...other, stop, ...edit],
+    [send(false), now, ...other, stop],
+    [send(false), ...other, stop],
+    [send(false), stop],
   ];
 }

@@ -1,6 +1,8 @@
 // Lifecycle hooks: code that runs at fixed points of a run and may refuse, rewrite, ask or add context.
-// Hooks only ever tighten: none can approve a call. The dispatcher here is pure; agent.ts (compactor.ts for a
-// compaction) decides where each event fires and records the effects in the log, so a replay applies them without running anything.
+// Hooks only ever tighten: none can approve a call. The dispatcher here is pure; loop.ts (tool-runner.ts for a
+// call, compactor.ts for a compaction) decides where each event fires and records the effects in the log, so a replay applies them
+// without running anything.
+import { startOf } from "./cut.js";
 import type { Content, Permission, ToolCall } from "./types.js";
 
 export type HookEvent =
@@ -47,6 +49,8 @@ export interface HookInput {
   summary?: string;
   /** UserPromptSubmit: the prompt. */
   prompt?: Content;
+  /** UserPromptSubmit: the prompt was sent into a running task. Refused, it is left out and the task goes on. */
+  steer?: true;
   /** Tool events: the call, with the input as rewritten by earlier hooks. */
   call?: ToolCall;
   tool?: { name: string; permission: Permission };
@@ -97,6 +101,8 @@ export interface Hook {
    * an exact name, "a|b|c", or else a regular expression matched against the whole name. Default: all.
    */
   matcher?: string;
+  /** Whether it counts now. Asked each time, before its matcher is looked at: false skips the hook. It must not throw. Default: it does. */
+  active?(): boolean;
   /** Seconds, 1 to 600. Default 60. */
   timeout?: number;
   /**
@@ -112,8 +118,10 @@ export type HookRecord = {
   type: "hook";
   event: HookEvent;
   name: string;
-  /** What it fired for: a tool call id, a model message id (Stop), "prompt:<n>", "session". */
+  /** What it fired for: a tool call id, a model message id (Stop), "prompt:<n>", "steer:<n>", "session". */
   id: string;
+  /** It fired for a message sent into the running task. With `block`, that message was left out. */
+  steer?: true;
   block?: string;
   ask?: string;
   input?: unknown;
@@ -139,7 +147,7 @@ export const HOOK_LIMITS = {
 };
 
 const cap = (text: string, max: number, what: string): string =>
-  text.length <= max ? text : `${text.slice(0, max)}\n[${what} cut at ${max} characters]`;
+  text.length <= max ? text : `${startOf(text, max)}\n[${what} cut at ${max} characters]`;
 
 const matchers = new WeakMap<Hook, (name: string) => boolean>();
 
@@ -253,7 +261,7 @@ export async function dispatch(hooks: readonly Hook[], input: HookInput, signal:
   const matching = hooks
     .map((hook, i) => ({ hook, name: nameOf(hook, i) }))
     .filter(({ hook }) => {
-      if (hook.event !== input.event) return false;
+      if (hook.event !== input.event || hook.active?.() === false) return false;
       let match = matchers.get(hook);
       if (!match) matchers.set(hook, (match = compile(hook)));
       return name === undefined || match(name);
@@ -264,7 +272,7 @@ export async function dispatch(hooks: readonly Hook[], input: HookInput, signal:
   const budget = () => (deadline === undefined ? undefined : Math.max(1, deadline - Date.now()));
 
   const settle = async (hook: Hook, hookName: string, current: HookInput): Promise<HookRecord | null> => {
-    const record: HookRecord = { type: "hook", event: input.event, name: hookName, id: opts.id };
+    const record: HookRecord = { type: "hook", event: input.event, name: hookName, id: opts.id, ...(input.steer ? { steer: true } : {}) };
     let result: HookResult;
     try {
       result = await invoke(hook, current, signal, budget());

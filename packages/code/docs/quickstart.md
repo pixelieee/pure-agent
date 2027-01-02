@@ -65,10 +65,12 @@ With several keys set and no provider chosen, pure picks Anthropic first, then O
 
 ### No key yet
 
-Start `pure` with no key set and it opens a short setup instead of the prompt:
+Start `pure` with no key set and it opens a short setup instead of the prompt. So it does when the provider that you have chosen
+[can't be used](providers-and-models.md#when-the-chosen-provider-cant-be-used), and says why. Until you choose, pure asks no provider for anything:
 
-1. Choose OpenAI or Anthropic.
-2. Choose how pure gets the key:
+1. Choose how to reach a model: a provider that is in your settings, a [provider of your own](providers-and-models.md#your-own-providers) by the API
+   format it speaks, or an official API key of OpenAI or Anthropic. For one of your own a form asks for its URL and key.
+2. For an official API, choose how pure gets the key:
    - **I'll set it myself** (recommended): pure prints the command for your platform and quits.
    - **Paste it now, for this session only**: kept in memory, nothing written to disk.
    - **Paste it now and save it**: written to `~/.pure/credentials.json`, readable only by you (mode 0600
@@ -146,9 +148,10 @@ alone, on one line. The schema must describe an object and use only `type`, `pro
 returns it through a `structured_output` tool; an invalid answer goes back to it to fix, twice at most,
 and without a valid one pure exits 1.
 
-A one-shot task tells the model its limits: `--max-turns` (100 by default) and `--timeout 30m` if you set one.
+A task has no limit by default. In a script set one, `--max-turns 50` or `--timeout 30m`: a one-shot task tells the model of it.
 At the limit it gets one last turn without tools to say what it did and what remains; that is the answer, and
-pure exits 3.
+pure exits 3. With `--swarm`, workers that are still busy are stopped before that turn, up to 10 seconds earlier (a quarter of
+a `--timeout` under 40 seconds), and report to it; the answer says so when one has not stopped by then.
 
 Exit status: `0` finished; `1` failed, or stopped by a refusal, `max_tokens` or a hook; `2` bad arguments; `3` stopped at
 `--max-turns` or `--timeout`, with what it got done (`pure -c` goes on); `75` a failure that may go away if you try again later

@@ -56,7 +56,7 @@ Options:
       --no-session           don't save the session
   -c, --continue             continue the latest saved session of this directory
       --resume <id>          continue a saved session (id, id prefix, or number from /resume)
-      --max-turns <n>        max model turns per task (default: 100)
+      --max-turns <n>        stop a task after this many model turns (default: no limit)
       --json-schema <json|@file>
                              one-shot runs: the answer is JSON in this shape (an object schema), printed
                              alone on stdout; exit 1 if the model gives no valid one
@@ -66,7 +66,7 @@ Options:
       --no-thinking          don't stream thinking summaries
       --no-hooks             run no hooks (from ~/.pure/config.json or .pure/config.json)
       --trust-hooks          run this project's hooks without approval, for this run only
-      --no-context-files     don't read AGENTS.md (or CLAUDE.md) instruction files
+      --no-context-files     don't read AGENTS.md (or CLAUDE.md) instruction files, nor memory
       --mcp-config <file>    also start the MCP servers in this mcp.json (repeatable)
       --no-mcp               start no MCP servers
       --trust-project-mcp    start this project's MCP servers (.mcp.json) without approval, for this run only
@@ -87,7 +87,7 @@ Without a terminal (or with --json), write/exec calls not covered by --allow are
 Exit status for one task: 0 finished, 1 error or stopped early (max turns, refusal, max tokens), 130 interrupted.
 With --rpc they are sent as approval_request events, unless the mode the client set decides.
 
-Providers and credentials (without --provider, the first one whose credentials are set is used):
+Providers and credentials (when no flag, variable or setting names a provider, the first one whose credentials are set is used):
   anthropic          ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or a profile from \`ant auth login\`;
                      Anthropic-compatible endpoints: ANTHROPIC_BASE_URL plus ANTHROPIC_AUTH_TOKEN
   openai             OPENAI_API_KEY, optional OPENAI_BASE_URL (Responses API)
@@ -122,7 +122,7 @@ const OPTIONS = {
   "no-session": { type: "boolean", default: false },
   continue: { type: "boolean", short: "c", default: false },
   resume: { type: "string" },
-  "max-turns": { type: "string", default: "100" },
+  "max-turns": { type: "string" },
   timeout: { type: "string" },
   "json-schema": { type: "string" },
   "no-thinking": { type: "boolean", default: false },
@@ -148,7 +148,10 @@ export function parseArgs(argv: string[] = process.argv.slice(2)) {
 
 export type CliOptions = ReturnType<typeof parseArgs>["opt"];
 
-/** Flags a swarm's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one. */
+/**
+ * Flags a swarm's workers run with too: what they may see and load. Approvals are the lead's to give, so --allow is not one,
+ * nor are --trust-hooks and --trust-project-mcp: see config/worker-trust.ts.
+ */
 const FOR_WORKERS = [
   "cwd",
   "preset",
@@ -159,11 +162,9 @@ const FOR_WORKERS = [
   "max-turns",
   "no-thinking",
   "no-hooks",
-  "trust-hooks",
   "no-context-files",
   "mcp-config",
   "no-mcp",
-  "trust-project-mcp",
   "compat",
   "no-compat",
 ] as const satisfies readonly (keyof CliOptions)[];
@@ -254,6 +255,13 @@ export function parsePassEnv(flags: readonly string[] | undefined, env: Record<s
     .filter(Boolean);
   for (const name of names) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`--pass-env takes variable names (got "${name}")`);
   return names;
+}
+
+/** PURE_MCP_WAIT, in milliseconds: how long after the start the first task of --rpc still waits for the MCP servers. */
+export function parseMcpWait({ PURE_MCP_WAIT: value = "" }: Record<string, string | undefined>): number {
+  const seconds = value.trim() ? Number(value) : 10;
+  if (!(seconds >= 0 && seconds <= 3600)) throw new Error("PURE_MCP_WAIT must be a number of seconds, 0 to 3600");
+  return seconds * 1000;
 }
 
 /** Whether --allow names "protected" (writes to protected paths run like other writes; "all" and -y don't include it). */

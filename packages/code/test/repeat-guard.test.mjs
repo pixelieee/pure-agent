@@ -12,9 +12,9 @@ const look = (run = async () => "the same page") => ({
   inputSchema: { type: "object", properties: { path: { type: "string" }, n: { type: "number" } }, required: ["path"] },
   run,
 });
-/** A model that calls `input(n)` on every turn until turn `until`, then says "done". */
-const looping = (input, until = Number.POSITIVE_INFINITY) =>
-  fakeClient((n) => (n < until ? { stop_reason: "tool_use", content: [toolUse(`t${n}`, "look", input(n))] } : { content: [text("done")] }));
+/** A model that calls `name` with `input(n)` on every turn until turn `until`, then says "done". */
+const looping = (input, until = Number.POSITIVE_INFINITY, name = "look") =>
+  fakeClient((n) => (n < until ? { stop_reason: "tool_use", content: [toolUse(`t${n}`, name, input(n))] } : { content: [text("done")] }));
 const notices = (agent) =>
   agent.log.filter((e) => e.type === "hook" && e.name === "repeat-guard").map((e) => (e.stop ? `stop:${e.stop}` : e.context.match(/(\d+) /)[1]));
 /** The repeat count each notice was given at: the tool result just before it. */
@@ -87,6 +87,18 @@ describe("repeat guard", () => {
     });
     await reordered.run("go");
     assert.deepEqual(noticeAt(reordered), [3]);
+  });
+
+  test("what a shell command is said to be for does not make it another command", async () => {
+    const shell = { ...look(), name: "shell", inputSchema: { type: "object", properties: {} } };
+    const agent = new Agent({
+      client: looping((n) => ({ description: `try ${n}`, command: "npm test" }), 4, "shell"),
+      tools: [shell],
+      hooks: repeatGuard(),
+      system: "s",
+    });
+    await agent.run("go");
+    assert.deepEqual(noticeAt(agent), [3]);
   });
 
   test("failed and refused calls count: the same invalid call three times gets a notice", async () => {

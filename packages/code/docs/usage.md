@@ -61,8 +61,9 @@ flags and variables that change it.
 
 Type `@` and a part of a path. A menu lists matching files: inside a git work tree, every file git would
 track (tracked and untracked, minus ignored files); elsewhere, a walk that skips `.git`, `node_modules`
-and what the root `.gitignore` names. Tab or Enter inserts the path as `@path` (quoted when it contains
-spaces).
+and what the root `.gitignore` names. That walk ends after 10 seconds with the files it has by then, and
+leaves out rules over 1,000 characters and those after 20,000 characters in all. Tab or Enter inserts the path
+as `@path` (quoted when it contains spaces).
 
 The mention is text. pure does not attach the file; the model reads it with its `read` tool.
 
@@ -130,7 +131,7 @@ What "always" covers:
   from then on any chain made only of those. The `…` marks the commands that may have other arguments.
 - **Every other shell command:** only exactly as written.
 - **An edit or write in `ask` mode:** switches the session to `accept-edits` mode.
-- **Any other tool:** that tool, for the session.
+- **Any other tool:** that tool, for the session. Those MCP calls of a swarm's worker that ask, ask each time.
 
 The commands that "always" allows with other arguments:
 
@@ -213,11 +214,12 @@ the mode; every mode but `ask` is drawn as a coloured pill.
 |---|---|---|---|
 | `ask` | Run | Ask | Ask |
 | `accept-edits` | Run | Run | Ask |
-| `plan` | Run | Denied | Denied |
+| `plan` | Run | Denied | Denied, but those that only read run on macOS and Linux |
 | `auto` | Run | Run | Run |
 
 In `plan` mode pure tells the model to investigate and propose a plan, and denies edits and commands
-with the reason "plan mode: propose the change instead". See
+with the reason "plan mode: propose the change instead". On macOS and Linux, commands such as `ls`, `grep` and `find`
+run, on files in the working directory. A tool of an MCP server can be let [ask there](mcp.md#fields) instead. See
 [Permissions and security](permissions-and-security.md) for how the starting mode is chosen.
 
 ## While a task runs
@@ -226,23 +228,24 @@ You can keep typing. What Enter does depends on the key:
 
 | Key | Effect |
 |---|---|
-| Enter | Queue: the message is sent as the next task, after this one ends |
-| Enter twice | Interrupt and send: the second Enter, on the empty input, stops the task and sends the queue now |
-| Ctrl+Enter | Steer: the message is added to the running task at the next step |
+| Enter | Send the message to the running task: the model gets it at the next step |
+| Enter twice | Interrupt and send: the second Enter, on the empty input, stops the task and sends now what still waits |
+| Ctrl+Enter | Queue: the message is sent as the next task, after this one ends |
 | Esc | Stop the task; what you typed stays, and Enter then sends it as the next task |
 | Up | On an empty input: take the last queued message back to edit |
 
-Pending messages show above the input, as `steer · next step:` or `queued · after this task (enter sends now · ↑ edits):`; after the second Enter, as `sending now · stopping the task:`. Up on an
+The setting `enterWhileRunning` ([configuration](configuration.md)) swaps Enter and Ctrl+Enter. Messages that wait show above the input, as `goes to the task at its next step (enter stops it and sends now):` or `queued · after this task (enter sends now · ↑ edits):`; after the second Enter, as `sending now · stopping the task:`. While the agent only waits for its [workers](subagents.md#swarm-mode), they show as `goes to the agent now:` or `queued · after this task (enter stops the workers and sends now · ↑ edits):`. Up on an
 empty input takes the last queued message back to edit. Several queued messages are sent together as one
-task. A steer the task did not take before it stopped is sent with them.
+task; a skill among them is a task of its own. A message for the task that it did not take before it stopped is sent with them.
 
 When a tool keeps returning the same result for the same input, pure tells the model so after the 3rd, 5th,
 8th and 12th time in a row (the transcript shows a dim line), and stops the task on the 13th. Calls that fail or
 are refused count too; your next prompt starts the count over. The `repeatGuard` setting in
 [Configuration](configuration.md) changes the numbers or turns it off.
 
-Only `/help`, `/view`, `/status`, `/tools`, `/rename` and `/exit` run while a task does. The other
-commands, and Alt+E, say they wait for the task to finish.
+Only `/help`, `/view`, `/status`, `/tools`, `/mcp`, `/skills`, `/hooks`, `/btw`, `/rename`, `/exit`, and `/swarm` without a task (or with `stop` or `tell`),
+run while a task does.
+The other commands, and Alt+E, say they wait for the task to finish.
 
 ## Pickers
 

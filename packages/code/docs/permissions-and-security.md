@@ -42,6 +42,7 @@ or `--yes`: files there can run code, or configure git, pure or another tool, th
 
 - `.git` (the directory, or the file a worktree has)
 - pure's own: `.pure`, `.agents`, `.mcp.json`, and `PURE_HOME` when it is inside the working directory
+- the [memory](memory.md) files, `memory.md` and `projects/` in `PURE_HOME`, also when pure runs in a folder of `PURE_HOME`
 - other agents': `.claude`, `.codex`, `.gemini`
 - editors': `.vscode`, `.idea`
 - git hook managers: `.husky`, `.pre-commit-config.yaml`, `lefthook.yml` (and `.yaml`, and with a leading dot)
@@ -69,20 +70,40 @@ sets one of the first four with [`set`](json-and-rpc.md#requests).
 |---|---|---|
 | `ask` | Ask | Ask |
 | `accept-edits` | Run | Ask |
-| `plan` | Denied | Denied |
+| `plan` | Denied | Denied, but those that only read run on macOS and Linux |
 | `auto` | Run | Run |
 | `yolo` | Run, protected paths too | Run |
 
 In `plan` mode pure adds a note to each prompt asking the model to investigate and propose a plan, and
 denies edits and commands with the reason "plan mode: propose the change instead". `--allow` still
-applies in plan mode, because it is checked first.
+applies in plan mode, because it is checked first. Tools of an MCP server are denied too, except those that you name in its
+[`askInPlan`](mcp.md#fields): they ask each time.
+
+A command runs in `plan` mode when pure can tell that it only reads files in the working directory:
+
+- It runs in bash on macOS or Linux. On Windows, and in other shells, `plan` denies every command.
+- Each command in it is `cat`, `cut`, `echo`, `find`, `grep`, `head`, `ls`, `pwd`, `rg`, `sed -n` with line numbers, `sort`,
+  `tail`, `tr`, `uniq` or `wc`, with options from a short list. An option that writes, runs a program, reads its arguments from
+  a file, follows links (`grep -r`, `ls -L`) or never ends (`tail -f`) is not on it. They may be chained and piped into each
+  other, and `2>/dev/null` and `2>&1` are fine. `git` is not among them: a repository's configuration can name programs for it.
+- Each path in it stays in the working directory, and so do the links on it. A pattern counts as every file in its folder,
+  and may stand only in the last part of a path (`src/*.ts`).
+- There is no variable, subshell or other redirection in it.
+- No hook asks about it. When a `PreToolUse` hook has a `matcher` for `read`, `grep`, `glob` or `ls` but not for `shell`, `plan`
+  denies every command: the hook would not see what a command reads. A regular expression as the `matcher` of a project's hook
+  counts as one for `read`, except `.*`: pure does not run it here. Hooks that are off, and those of
+  Claude Code's settings, do not count. One that you change or remove during a task counts until the task is over.
+- It is not a [swarm](subagents.md#swarm-mode) worker's: its commands are denied.
+- Its programs are not the project's own: a `rg` in a folder of the repository that is on `PATH`, or in a `node_modules/.bin`
+  above the working directory, as under `npm run`, is denied. With a relative entry in `PATH`, such as `.`, every command is.
+- With `RIPGREP_CONFIG_PATH` or `GREP_OPTIONS` set, `rg` and `grep` are denied: they add options of their own.
 
 The TUI's starting mode is:
 
 1. `yolo` with `--yolo`;
 2. `auto` with `--yes`, or with `--allow` covering both `write` and `exec`;
 3. `accept-edits` with `--allow write`;
-4. else the `mode` setting from the settings files;
+4. else the `mode` setting: yours, or the project's when that one is stricter;
 5. else `ask`.
 
 `yolo` is in the Shift+Tab cycle only when pure started with `--yolo`, and a settings file can't choose it.
@@ -93,9 +114,9 @@ Leaving it puts protected paths back. It is how other agents' "skip all approval
 arguments, all edits (by switching to `accept-edits`), or one tool. Only the commands of a
 [short list](usage.md#approvals), with their usual options, are allowed with other arguments; every other command
 is allowed only exactly as written. A bash command that chains others gets a rule for each of them, if pure understands all
-of it. Calls that already wait and are covered run too, those of sub-agents and workers included. The rules save questions;
-they are no sandbox: see [what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with
-[`"always": true`](json-and-rpc.md#approvals).
+of it. Calls that already wait and are covered run too, those of sub-agents and workers included. No rule covers the
+MCP calls of a swarm's worker: those that ask, ask each time. The rules save questions; they are no sandbox: see
+[what they do not limit](usage.md#approvals). An `--rpc` client can give the same answer with [`"always": true`](json-and-rpc.md#approvals).
 
 When an `--rpc` client sets another mode, the calls that wait for an answer are decided again by that mode. In the TUI
 the mode cannot change while a call waits: every key goes to the approval prompt until it is answered.
@@ -103,10 +124,12 @@ the mode cannot change while a call waits: every key goes to the approval prompt
 ### Settings from a repository
 
 `.pure/config.json` in the working directory is read like your own settings, and it comes with the
-repository. It can set `mode`, including `auto`. Before you run pure in a repository you do not trust,
-check that file, and check the mode on the status line when the session starts. An `--rpc` client learns from
-[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's. A project file cannot set
-`--allow`, `--pass-env` or keys. Its hooks run only after you approve them; see [Hooks](hooks.md).
+repository. It can only make `mode` stricter than yours, in the order `plan`, `ask`, `accept-edits`, `auto`; another value
+is ignored, with a warning when pure starts. An `--rpc` client learns from
+[`settings`](json-and-rpc.md#requests) whether the mode is yours or the repository's.
+Its `skills.paths` can only name directories of the repository. A project file cannot set
+`providers`, `protectedPaths`, `shell`, `swarm`, `agents`, `memory`, `--allow`, `--pass-env` or keys, and its
+[agent files](subagents.md#agents) no model. Its hooks run only after you approve them; see [Hooks](hooks.md).
 
 ## What is confined
 
@@ -132,9 +155,18 @@ benchmark runner uses one that runs every tool inside Docker.
 - A shell command times out after 120 seconds unless the model asks for longer (up to 3600).
 - On a timeout, Esc or Ctrl+C, pure stops the command and every process it started (the whole process
   tree). Commands still running when pure exits are stopped too.
+- On Windows, a program whose launcher has already ended is found when the command runs in Git Bash, as with `npm run`, but
+  not in PowerShell.
+- A process that a command leaves in the background (`server &`) is not stopped once the command has ended: not by Esc, and
+  not when pure exits. The command returns when its output has been quiet for 1.5 seconds, and at the latest 10 seconds
+  after it has ended, or at its timeout; what the process prints later is dropped. When you stop the command before that, and
+  when pure exits, its output is closed, and most programs end at the next line they print. Send the output to a file (`server > server.log 2>&1 &`) for one that is to stay, and end
+  it yourself.
 - Commands do not get a terminal and their stdin is empty, so a command that reads input gets end of file
   instead of waiting.
-- A task stops after 100 model turns (`--max-turns`).
+- A task has no limit of model turns or time unless you set one: `--max-turns <n>`, `--timeout <duration>`. Set one for a task
+  that nobody watches, such as one in a script. By itself pure ends only a task that makes the same call 13 times in a row with the same result;
+  two calls that take turns get past that.
 
 Tool results have size limits. Each tool's description states them, and a result that hits one says so, so
 the model is never handed a cut or partial result as if it were whole:
@@ -145,6 +177,7 @@ the model is never handed a cut or partial result as if it were whole:
 | `read`, `ls` | 30,000 characters (`read` also 2,000 lines unless the model asks for more) | The same marker; for lines, how many more there are |
 | `grep` | 200 matches; lines cut at 300 characters (ending in `…`) | A last line such as `[skipped 2 binary files; 1 line cut at 300 characters; stopped at 200 matches]` |
 | `glob` | 500 paths | A last line such as `[stopped at 500 files]` |
+| A glob for `glob` or `grep` | 2,000 characters | An error that says so; nothing is searched |
 
 `grep` skips binary files and files over 1,000,000 characters. `glob` and `grep` do not enter `.git`,
 `node_modules`, `dist`, `build`, `out`, `.next`, `__pycache__`, `.venv`, `venv`, `target`, `.idea` or
@@ -166,7 +199,7 @@ Removed, matched without regard to case:
 | Ends in `PASSWORD` | `DB_PASSWORD`, `PGPASSWORD` |
 | Starts with `ANTHROPIC_` or `OPENAI_` | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` |
 
-Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `OPENAI_BASE_URL` and
+Kept: everything else, for example `MAX_TOKENS`, `TOKENIZERS_PARALLELISM` and
 `GOOGLE_APPLICATION_CREDENTIALS` (a file path; the key file itself stays readable).
 
 To let commands see some of them, name them:
@@ -187,13 +220,15 @@ and your shell profile.
 ## Keys and logs
 
 - pure reads keys from the environment. It writes a key to disk only if you choose to save it, in the
-  first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). That file is read only for
+  first-run setup or in `/provider` (`~/.pure/credentials.json`, mode 0600). On Windows the file has the rights of its
+  folder, also after a save when you gave the file others: with `PURE_HOME` outside your user profile, set them on the folder. `credentials.json` is read only for
   `*_API_KEY` and `*_BASE_URL` variables, and never over ones already set. A key typed in `/provider` is
   hidden and kept out of the prompt history, the transcript and the session log.
 - When an endpoint quotes the key it was sent in its error text, pure shows and saves `[API key]` in its place: for the
   whole key, its first and last characters around a mask (`sk-abc***wxyz`), and any 12 or more of its characters in a
   row. A few characters without a mask ("ends in wxyz") stay. A key under 8 characters is replaced only where it stands
-  alone; for a placeholder such as `ollama`, that is also the ordinary word.
+  alone; for a placeholder such as `ollama`, that is also the ordinary word. The values of `ANTHROPIC_CUSTOM_HEADERS`, those
+  of 8 characters or more, are `[header value]` in an error of Anthropic's.
 - A saved endpoint and its key (`OPENAI_BASE_URL` and `OPENAI_API_KEY`, say) are used together or not at all. If
   the environment sets either of them to something else, or sets the provider's `*_AUTH_TOKEN`, pure uses neither saved
   value and says so on stderr (unless the environment sets both an endpoint and a key or token), so a

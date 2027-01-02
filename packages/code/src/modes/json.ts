@@ -10,10 +10,16 @@ export const jsonOutput = (code?: (transient: boolean) => number): TaskOutput =>
   error: (message, transient) => emit({ type: "error", message, retryable: transient, ...(code ? { code: code(transient) } : {}) }),
 });
 
+/** Tell the client of a save that failed in a task on stdout, beside the task's events. */
+export function reportNotSaved(ctx: ModeContext): void {
+  ctx.session.notSaved = (message) => emit({ type: "not_saved", message });
+}
+
 /** Stream NDJSON, holding only the root done until saving settles which session can be resumed. */
 export async function runJson(ctx: ModeContext, task: string): Promise<never> {
   const out = jsonOutput((transient) => exitCode({ stop: "error", transient }));
   const root = ctx.session.agent.name;
+  reportNotSaved(ctx);
   let done: Envelope | undefined;
   const end = await runTask(ctx, task, {
     ...out,

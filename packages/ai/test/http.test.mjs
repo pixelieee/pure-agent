@@ -43,8 +43,8 @@ describe("http transport", () => {
       const log = [];
       await send(opts(stub.url), "/x", { body: {} }, ctx(log));
       assert.deepEqual(log, [
-        { type: "retry", reason: "retrying (2/4) after 503 busy" },
-        { type: "retry", reason: "retrying (3/4) after 429 slow" },
+        { type: "retry", reason: "retrying (2/11) after 503 busy" },
+        { type: "retry", reason: "retrying (3/11) after 429 slow" },
       ]);
     } finally {
       await stub.close();
@@ -133,7 +133,7 @@ describe("http transport", () => {
     }
   });
 
-  test("each kind of failure has its own retries, up to the total; a stream's error says how many it took", async () => {
+  test("retries of all kinds count together; a stream's error says how many it took", async () => {
     // The connection drops `drops` times, then come `busy` 429s, then a stream that is cut.
     const run = async (drops, busy) => {
       let n = 0;
@@ -159,9 +159,9 @@ describe("http transport", () => {
     const ok = await run(5, 3);
     assert.match(ok.err.message, /the stream broke off/);
     assert.deepEqual([ok.n, ok.err.retries], [9, 8]);
-    assert.deepEqual(ok.log, ["2/11", "3/11", "4/11", "5/11", "6/11", "7/9", "8/9", "9/9"]);
-    const busy = await run(1, 4);
-    assert.deepEqual([busy.n, busy.err.status, busy.err.retryable], [5, 429, undefined]);
+    assert.deepEqual(ok.log, ["2/11", "3/11", "4/11", "5/11", "6/11", "7/11", "8/11", "9/11"]);
+    const busy = await run(1, 14);
+    assert.deepEqual([busy.n, busy.err.status, busy.err.retryable], [11, 429, undefined]);
     const all = await run(9, 3);
     assert.deepEqual([all.n, all.err.status], [11, 429]);
   });
@@ -430,6 +430,32 @@ describe("http transport", () => {
       const overflow = await send(o, "/x", { body: {} }, { signal: AbortSignal.timeout(3000), emit() {} }).catch((e) => e);
       assert.ok(overflow instanceof ContextOverflowError && overflow.code === "context_length_exceeded", String(overflow));
       assert.equal(n, 6);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  test("a model list or an error that never ends is read up to a limit, and its connection closed", async () => {
+    // Megabytes of a JSON text without an end, for as long as somebody reads.
+    let closed = 0;
+    const server = http.createServer((req, res) => {
+      const more = () => {
+        while (!res.destroyed && res.write("x".repeat(1024 * 1024)));
+      };
+      res.writeHead(req.url.includes("refused") ? 400 : 200, { "content-type": "application/json" });
+      res.write('{"data":[{"id":"');
+      res.on("drain", more).on("close", () => closed++);
+      more();
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    try {
+      const at = (path) => opts(`http://127.0.0.1:${server.address().port}/${path}`);
+      for (const Adapter of [ChatProvider, ResponsesProvider]) {
+        await assert.rejects(new Adapter(at("v1")).listModels(), /: the model list is larger than 16 MB$/);
+        await assert.rejects(new Adapter(at("refused")).listModels(), /: 400 /);
+      }
+      while (closed < 4) await new Promise((ok) => setImmediate(ok));
     } finally {
       server.closeAllConnections();
       server.close();

@@ -9,6 +9,8 @@ import { createProvider, resolveModel } from "@pure-agent/ai";
 import xterm from "@xterm/headless";
 import { stubServer } from "../../../test/helpers.mjs";
 import { runCommand } from "../dist/commands/index.js";
+import { suggested } from "../dist/commands/memory.js";
+import { Memory } from "../dist/config/memory-set.js";
 import { credentialsFile } from "../dist/config/credentials.js";
 import { readConfig, saveUserConfig, userConfigFile } from "../dist/config/settings.js";
 import { Interactive } from "../dist/modes/interactive/app.js";
@@ -127,6 +129,7 @@ function setup({ listed = { models: [] }, cols = 100, rows = 24, replay, session
       output.emit("resize");
       await new Promise((res) => setTimeout(res, 150)); // the size has to hold still for 100 ms
     },
+    press: (s) => input.emit("data", s),
     type: async (s) => (input.emit("data", s), await tick(), await tick()),
     screen: async () => {
       await new Promise((r) => setTimeout(r, 25)); // a frame is at most 16 ms away
@@ -147,6 +150,41 @@ const CALL = { type: "tool_call", id: "t1", name: "shell", input: { command: "gi
 const ASK = { type: "approval_request", id: "t1", name: "shell", input: { command: "git diff --stat" }, permission: "exec" };
 
 describe("cli interactive", () => {
+  test("what waits for approval is in sight to its end, whatever characters come before it", async () => {
+    for (const filler of ["\u115f", "\u1100", "\u3164", " ", "\u200d", "\u{e0061}", "字"]) {
+      const command = `npm test ${filler.repeat(60)}; the end`;
+      const hook = { source: "project", file: "/p/.pure/config.json", event: "Stop", command };
+      const hooks = { defs: [hook], status: () => "pending", id: () => "1", covers: () => [], shown: [] };
+      const ctx = { hooks, session: { agent: { executor: { cwd: tmpdir() } } } };
+      const t = setup({ cols: 60, rows: 60, hostOver: { command: (name, arg, out) => runCommand(ctx, out, name, arg) } });
+      await t.type("/hooks\r");
+      const screen = await t.screen();
+      assert.match(screen.replace(/\n */g, ""), /the ?end/, JSON.stringify(filler));
+      if (!/[\u1100 字]/.test(filler)) assert.match(screen, /\\u/, "a character that shows nothing is written out");
+      t.ui.exit();
+    }
+  });
+
+  test("what the model suggests to remember is shown as it is made, and /memory accept saves it while the task runs", async () => {
+    const memory = new Memory(mkdtempSync(join(tmpdir(), "pure-mem-")), mkdtempSync(join(tmpdir(), "pure-mem-")));
+    const t = setup({ cols: 80, rows: 60, hostOver: { command: (name, arg, out) => runCommand({ memory }, out, name, arg) } });
+    await t.type("the pond is port 4177\r");
+    const text = "The test server is called the pond and runs on port 4177.";
+    t.runs[0].push({ type: "tool_call", id: "m1", name: "remember", input: { text } });
+    t.ui.notice(suggested(memory.suggest({ level: "project", text, time: Date.now(), session: "3fa91c07", outside: ["example.com"] })));
+    t.runs[0].push({ type: "tool_result", id: "m1", name: "remember", output: "Suggested, not saved: …", isError: false });
+    const flat = (s) => s.replace(/\s+/g, " ");
+    assert.match(
+      flat(await t.screen()),
+      /Remember for this project\? "The test .*4177\." \(after reading example\.com\) · \/memory accept 1 · \/memory drop 1 ● Suggest to remember/,
+    );
+    await t.type("/memory\r");
+    assert.match(flat(await t.screen()), /suggested, not saved 1 The test server .* session 3fa91c07 · after reading example\.com/);
+    await t.type("/memory accept 1\r");
+    assert.match(flat(await t.screen()), /remembered for this project: - \d{4}-\d\d-\d\d: The test server/);
+    assert.match(memory.read()[1].text, /4177\.\n$/);
+  });
+
   test("a prompt starts a task; the dock and status line are drawn", async () => {
     const t = setup();
     assert.match(await t.screen(), /❯ *\n─+\n\? for shortcuts +ask · corp\/test-model · high/);
@@ -155,7 +193,7 @@ describe("cli interactive", () => {
     assert.deepEqual(t.tasks, ["hello"]);
     assert.match(
       await t.screen(),
-      /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯[\s\S]*\nenter queue for after · enter enter send now · ctrl\+enter steer now · esc stop · ↑ edit queued/,
+      /❯ hello[\s\S]*\n[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\n─+\n❯[\s\S]*\nenter send to the task · enter enter stop & send · ctrl\+enter queue · esc stop/,
     );
     t.runs[0].push({ type: "text", delta: "Hi there." });
     t.runs[0].push({ type: "model_response", message: { usage: { input_tokens: 9000, output_tokens: 1000 } } });
@@ -191,7 +229,8 @@ describe("cli interactive", () => {
   test("/swarm: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
     let started = 0;
     const state = { workers: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }], waiting: false };
-    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined) } });
+    const workerStep = (arg) => arg === "stop csv";
+    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined), workerStep } });
     await t.type("/swarm fix it\r");
     assert.deepEqual([started, t.tasks], [1, ["fix it"]]);
     const run = t.runs[0];
@@ -203,12 +242,17 @@ describe("cli interactive", () => {
     assert.doesNotMatch(await t.screen(), /Run this command/);
     state.waiting = true;
     await t.type("also the docs\r");
+    await t.type("\r"); // the agent takes it at once: the workers are not stopped for it
     assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
-    assert.match(await t.screen(), /Waiting for workers[\s\S]*enter send now · esc stop the swarm/);
+    assert.match(await t.screen(), /Waiting for workers[\s\S]*↳ goes to the agent now: also the docs[\s\S]*enter send now · esc stop the swarm/);
+    t.ui.inform(['It has not read your message: "one\ntwo\nthree"']);
+    assert.match(await t.screen(), /message: "one *\n *two *\n *three" *\n/, "each line of it has a row of its own");
     t.ui.inform(["worker  turns", "csv         2"]);
     assert.match(await t.screen(), /worker +turns\n.*csv +2/);
     await t.type("/swarm more\r");
     assert.match(await t.screen(), /\/swarm waits for the task to finish/);
+    await t.type("/swarm stop csv\r");
+    assert.match(await t.screen(), /ran \/swarm stop csv/, "stepping in with one worker does not wait");
     run.end();
   });
 
@@ -252,12 +296,12 @@ describe("cli interactive", () => {
       /Run this command\?\n {2}\$ git diff --stat\n\n❯ 1\. Yes\n {2}2\. Yes, always for 'git diff …' this session\n {2}3\. No, tell pure why/,
     );
     assert.doesNotMatch(s, /❯ *\n─+\n/, "no input box");
-    assert.doesNotMatch(s, /enter queue/, "the busy keys give way to the prompt's own");
+    assert.doesNotMatch(s, /enter send to the task/, "the busy keys give way to the prompt's own");
     await t.type("a");
     assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: true }]);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff HEAD" } }), true);
     assert.equal(t.ui.gate("exec", { id: "x", name: "shell", input: { command: "git diff; rm -rf /" } }), "ask");
-    assert.match(await t.screen(), /enter queue for after/, "the box is back, busy");
+    assert.match(await t.screen(), /enter send to the task/, "the box is back, busy");
   });
 
   test("approval: always for a chain covers another chain of the same commands", async () => {
@@ -309,7 +353,7 @@ describe("cli interactive", () => {
     await t.type(ESC);
     await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
     assert.deepEqual(run.sent.at(-1), { type: "answer", id: "q2" }, "dismissed, not interrupted");
-    assert.match(await t.screen(), /❯ *\n─+\nenter queue/, "the box is back, busy");
+    assert.match(await t.screen(), /❯ *\n─+\nenter send to the task/, "the box is back, busy");
   });
 
   test("a hook's ask (a protected path): the reason shows, only yes and no, and a doesn't allow always", async () => {
@@ -356,7 +400,8 @@ describe("cli interactive", () => {
     await t.type("n");
     await t.type("use npm");
     await t.type("\r");
-    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: false, reason: "use npm" }]);
+    const reason = "The user refused this call, so it did not run. Their reason: use npm";
+    assert.deepEqual(run.sent, [{ type: "approve", id: "t1", allow: false, reason }]);
     await t.type(ESC);
     await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
     assert.deepEqual(run.sent.at(-1), { type: "interrupt" });
@@ -380,7 +425,9 @@ describe("cli interactive", () => {
     assert.match(t.tasks[0][1].text, /Plan mode is on/);
     t.runs[0].push(ASK);
     await t.screen();
-    assert.deepEqual(t.runs[0].sent, [{ type: "approve", id: "t1", allow: false, reason: "plan mode: propose the change instead" }]);
+    const [{ reason, ...sent }] = t.runs[0].sent;
+    assert.deepEqual([t.runs[0].sent.length, sent], [1, { type: "approve", id: "t1", allow: false }]);
+    assert.match(reason, /^plan mode: propose the change instead/);
     await t.type(`${ESC}[Z`);
     assert.equal(t.ui.mode, "auto");
     assert.equal(t.ui.gate("exec", { id: "w", name: "shell", input: { command: "rm -rf x" } }), true);
@@ -402,31 +449,32 @@ describe("cli interactive", () => {
     assert.deepEqual(seen, ["yolo", "ask", "accept-edits", "plan", "auto", "yolo"]);
   });
 
-  test("while busy: enter queues, ctrl+enter steers, ↑ takes a queued message back", async () => {
+  test("while busy: enter puts the message into the task, ctrl+enter queues, ↑ takes a queued one back", async () => {
     const t = setup();
     await t.type("first\r");
-    await t.type("also this\x1b[13;5u"); // Ctrl+Enter (kitty)
-    await t.type("and that\x1b[27;5;13~"); // Ctrl+Enter (modifyOtherKeys)
+    await t.type("also this\r");
+    await t.type("and that\r");
     assert.deepEqual(t.runs[0].sent, [
       { type: "steer", content: "also this" },
       { type: "steer", content: "and that" },
     ]);
-    await t.type("then x\r");
-    await t.type("then y\r");
+    await t.type("then x\x1b[13;5u"); // Ctrl+Enter (kitty)
+    await t.type("then y\x1b[27;5;13~"); // Ctrl+Enter (modifyOtherKeys)
     let s = await t.screen();
     assert.match(
       s,
-      /\n {2}↳ steer · next step: also this\n {2}↳ steer · next step: and that\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then x\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then y\n─/,
+      /\n {2}↳ goes to the task at its next step \(enter stops it and sends now\): also this\n {2}↳ goes to the task [^\n]*: and that\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then x\n {2}↳ queued · after this task \(enter sends now · ↑ edits\): then y\n─/,
     );
+    assert.match(s, /↑ edit queued/);
     t.runs[0].push({ type: "user", content: "also this", steer: true });
     s = await t.screen();
-    assert.doesNotMatch(s, /next step: also this/);
-    assert.match(s, /next step: and that/);
+    assert.doesNotMatch(s, /next step[^\n]*: also this/);
+    assert.match(s, /next step[^\n]*: and that/);
     await t.type("\x1b[A"); // ↑ on the empty input
     s = await t.screen();
     assert.match(s, /❯ then y/);
-    assert.doesNotMatch(s, /after this task \(↑ edits\): then y/);
-    await t.type(" and z\r");
+    assert.doesNotMatch(s, /after this task[^\n]*: then y/);
+    await t.type(" and z\x1b[13;5u");
     t.runs[0].push({ type: "user", content: "and that", steer: true });
     t.runs[0].end();
     await t.screen();
@@ -434,27 +482,236 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ then x {3,}queued/, "with the queued tag");
   });
 
-  test("enter twice interrupts and sends: the queue goes at once", async () => {
+  test("set to queue, enter keeps the message for after the task, and ctrl+enter puts it in", async () => {
+    const t = setup({ options: { enterWhileRunning: "queue" } });
+    await t.type("first\r");
+    assert.match(await t.screen(), /enter queue for after · enter enter stop & send · ctrl\+enter send to the task · esc stop/);
+    await t.type("then x\r");
+    await t.type("also this\x1b[13;5u");
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "also this" }]);
+    t.runs[0].push({ type: "user", content: "also this", steer: true });
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "then x"]);
+  });
+
+  test("a skill goes to the running task or waits for its end, by the key, as other messages do", async () => {
     const t = setup();
     await t.type("first\r");
-    await t.type("\r"); // Enter on the empty input with nothing queued: nothing
-    assert.deepEqual(t.runs[0].sent, []);
-    await t.type("also\x1b[13;5u"); // a steer alone is not a queue
-    await t.type("\r");
-    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "also" }]);
+    await t.type("/skill:deploy to staging\r");
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "/skill:deploy to staging" }]);
+    await t.type("/skill:lint\x1b[13;5u");
+    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:lint/);
+    assert.equal(t.runs[0].sent.length, 1);
+    t.runs[0].push({ type: "user", content: "/skill:deploy to staging", steer: true });
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "/skill:lint"]);
+  });
+
+  test("a skill that is not there is told of at once and does not wait", async () => {
+    const t = setup();
+    await t.type("first\r");
+    t.runs[0].send = () => {
+      throw new Error("no skill named nope");
+    };
+    await t.type("/skill:nope\r");
+    assert.match(await t.screen(), /no skill named nope/);
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first"]);
+  });
+
+  test("a skill among the messages that wait is a task of its own, and the others keep their order", async () => {
+    const t = setup();
+    const end = async (i) => (t.runs[i].end(), t.screen());
+    await t.type("first\r");
+    for (const text of ["hello a", "/skill:deploy x", "hello b", "hello c"]) await t.type(`${text}\x1b[13;5u`);
+    await end(0);
+    assert.deepEqual(t.tasks, ["first", "hello a"]);
+    assert.match(await t.screen(), /queued · after this task[^\n]*: \/skill:deploy x\n[^\n]*: hello b\n/);
+    await end(1);
+    await end(2);
+    assert.deepEqual(t.tasks, ["first", "hello a", "/skill:deploy x", "hello b\n\nhello c"]);
+    await end(3);
+    assert.equal(t.tasks.length, 4);
+  });
+
+  test("a waiting skill that can't run makes room for what is behind it", async () => {
+    const [tasks, runs] = [[], []];
+    const start = (content) => {
+      if (content.startsWith("/skill:")) throw new Error("no skill named nope");
+      tasks.push(content);
+      runs.push(fakeRun());
+      return runs.at(-1);
+    };
+    const t = setup({ hostOver: { start } });
+    await t.type("first\r");
+    for (const text of ["/skill:nope", "hello b"]) await t.type(`${text}\x1b[13;5u`);
+    runs[0].end();
+    assert.match(await t.screen(), /no skill named nope/);
+    assert.deepEqual(tasks, ["first", "hello b"]);
+  });
+
+  test("a message sent to a task that ends with a skill to run waits in the queue of the skill's task", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("/skill:deploy\r");
+    await t.type("hello c\r");
+    t.runs[0].end();
+    assert.match(await t.screen(), /queued · after this task[^\n]*: hello c/);
+    await t.type("also d\r");
+    t.runs[1].push({ type: "user", content: "also d", steer: true });
+    assert.match(await t.screen(), /queued · after this task[^\n]*: hello c/, "what the skill's task takes is another one");
+    t.runs[1].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "/skill:deploy", "hello c"]);
+  });
+
+  test("after enter twice only what goes now says so, and nothing in the next task does", async () => {
+    const t = setup();
+    await t.type("first\r");
     await t.type("now this\r");
-    assert.match(await t.screen(), /queued · after this task \(enter sends now · ↑ edits\): now this/);
-    await t.type("\r"); // the second Enter
-    assert.deepEqual(t.runs[0].sent.at(-1), { type: "interrupt" });
-    assert.match(await t.screen(), /sending now · stopping the task: now this/);
+    await t.type("/skill:deploy\r");
+    await t.type("\r");
+    assert.match(await t.screen(), /sending now · stopping the task: now this\n[^\n]*queued · after this task[^\n]*: \/skill:deploy/);
+    t.runs[0].push({ type: "user", content: "now this", steer: true }); // it was quicker than the interrupt
+    await t.screen();
+    await t.type("\x1b[A"); // take the skill back
     t.runs[0].end("interrupted");
     await t.screen();
-    assert.deepEqual(t.tasks, ["first", "also\n\nnow this"], "the steer the run did not take goes too");
-    assert.doesNotMatch(await t.screen(), /❯ also {3,}queued/, "sent now, not queued");
+    await t.type("\r");
+    assert.deepEqual(t.tasks, ["first", "/skill:deploy"]);
+    await t.type("later\x1b[13;5u");
+    const s = await t.screen();
+    assert.match(s, /queued · after this task[^\n]*: later/);
+    assert.doesNotMatch(s, /sending now/);
+  });
+
+  test("a queued message that never showed leaves its tag to no other", async () => {
+    const runs = [];
+    const t = setup({ hostOver: { start: () => (runs.push(fakeRun()), runs.at(-1)) } });
+    await t.type("first\r");
+    await t.type("later\x1b[13;5u");
+    runs[0].end();
+    await t.screen();
+    runs[1].end("blocked"); // a hook refused it: no user event
+    await t.screen();
+    await t.type("typed\r");
+    runs[2].push({ type: "user", content: "typed" });
+    const s = await t.screen();
+    assert.match(s, /❯ typed/);
+    assert.doesNotMatch(s, /❯ typed {3,}queued/);
+  });
+
+  test("ctrl+d while a message waits starts no task", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("later\x1b[13;5u");
+    await t.type("\x04");
+    t.runs[0].end("interrupted");
+    await t.exited;
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(t.tasks, ["first"]);
+  });
+
+  test("a message typed while a conversation loads is the one marked as queued, not one of that conversation", async () => {
+    let loaded;
+    const gate = new Promise((r) => (loaded = r));
+    let events;
+    const t = setup({ hostOver: { command: () => gate, replay: () => events } });
+    await t.type("/resume bbbb2222\r");
+    await t.type("and now this\r");
+    events = [{ type: "user", content: "an old one" }];
+    loaded(true);
+    await t.screen();
+    events = undefined;
+    assert.deepEqual(t.tasks, ["and now this"]);
+    const s = await t.screen();
+    assert.match(s, /❯ an old one/);
+    assert.doesNotMatch(s, /❯ an old one {3,}queued/);
+    assert.match(s, /❯ and now this {3,}queued/);
+  });
+
+  test("quitting names the messages that were not sent", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("sent to it\r");
+    await t.type("later\x1b[13;5u");
+    await t.type("\x04");
+    await t.exited;
+    assert.match(await t.screen(), /not sent[^\n]*: sent to it\n *not sent[^\n]*: later/);
+  });
+
+  test("quitting during a command names what was typed meanwhile", async () => {
+    const t = setup({ hostOver: { command: () => new Promise(() => {}) } });
+    await t.type("/compact\r");
+    await t.type("and then\r");
+    await t.type("\x04");
+    await t.exited;
+    assert.match(await t.screen(), /not sent[^\n]*: and then/);
+  });
+
+  test("a message sent to the task says that plan mode is on, as one that starts a task does", async () => {
+    const t = setup();
+    await t.type("first\r");
+    while (t.ui.mode !== "plan") await t.type(`${ESC}m`);
+    await t.type("and this\r");
+    const [{ content }] = t.runs[0].sent;
+    assert.equal(content[0].text, "and this");
+    assert.match(content[1].text, /Plan mode is on/);
+  });
+
+  test("enter twice also stops the task for a message that it has not taken yet, with none in the queue", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("now this\r");
+    await t.type("\r");
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "now this" }, { type: "interrupt" }]);
+    t.runs[0].end("interrupted");
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "now this"]);
+  });
+
+  test("a message that a hook refuses for the running task no longer waits, and the refusal shows", async () => {
+    const t = setup();
+    const refused = { type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", steer: true, block: "looks like a secret" };
+    await t.type("first\r");
+    await t.type("hunter2\r");
+    await t.type("also b\r");
+    t.runs[0].push(refused);
+    const s = await t.screen();
+    assert.match(s, /Hook guard refused the prompt · looks like a secret/);
+    assert.doesNotMatch(s, /hunter2/);
+    assert.match(s, /next step[^\n]*: also b/);
+    t.runs[0].end();
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "also b"]);
+  });
+
+  test("enter twice interrupts and sends: what waits goes at once", async () => {
+    const t = setup();
+    await t.type("first\r");
+    await t.type("\r"); // Enter on the empty input with nothing that waits: nothing
+    assert.deepEqual(t.runs[0].sent, []);
+    await t.type("later\x1b[13;5u");
+    await t.type("now this\r");
+    await t.type("\r"); // the second Enter
+    assert.deepEqual(t.runs[0].sent, [{ type: "steer", content: "now this" }, { type: "interrupt" }]);
+    assert.match(await t.screen(), /sending now · stopping the task: later\n.*sending now · stopping the task: now this/);
+    t.runs[0].end("interrupted");
+    await t.screen();
+    assert.deepEqual(t.tasks, ["first", "later\n\nnow this"]);
+    assert.doesNotMatch(await t.screen(), /❯ later {3,}queued/, "sent now, not queued");
+    await t.type("quick\r");
+    t.runs[1].push({ type: "user", content: "quick", steer: true });
+    await t.screen();
+    await t.type("\r"); // the task has it already
+    assert.deepEqual(t.runs[1].sent, [{ type: "steer", content: "quick" }], "nothing waits: the task goes on");
     t.runs[1].end();
     await t.screen();
     await t.type("again\r");
-    assert.deepEqual(t.tasks, ["first", "also\n\nnow this", "again"], "idle: Enter just sends");
+    assert.deepEqual(t.tasks, ["first", "later\n\nnow this", "again"], "idle: Enter just sends");
     assert.doesNotMatch(await t.screen(), /sending now/);
   });
 
@@ -486,19 +743,62 @@ describe("cli interactive", () => {
     assert.doesNotMatch(await t.screen(), /Expanded view/, "ctrl+o folds it back too");
   });
 
+  test("esc pressed while a slow save is written keeps the approved call from starting", async () => {
+    let ran = false;
+    let turns = 0;
+    const message = (content, stop_reason) => ({
+      id: "m",
+      role: "assistant",
+      model: "m1",
+      content,
+      stop_reason,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    const api = {
+      name: "fake",
+      sample: async () => (++turns === 1 ? message([{ type: "tool_use", id: "a", name: "change", input: {} }], "tool_use") : message([], "end_turn")),
+    };
+    const change = { name: "change", description: "", permission: "exec", inputSchema: { type: "object" }, run: async () => ((ran = true), "ok") };
+    const cwd = mkdtempSync(join(tmpdir(), "pure-esc-"));
+    const session = new AgentSession({
+      agent: { cwd, tools: [change] },
+      provider: "openai",
+      api,
+      providerWhy: "test",
+      model: "m1",
+      effort: "high",
+      compat: false,
+      env: {},
+      store: new SessionStore(mkdtempSync(join(tmpdir(), "pure-esc-")), cwd),
+    });
+    session.newSession();
+    let run;
+    const t = setup({ hostOver: { start: (content) => (run = session.stream(content)) } });
+    session.inputRead = () => t.ui.inputRead();
+    const save = session.store.save.bind(session.store);
+    session.store.save = (id, log, ...more) => {
+      // What is pressed while the save blocks is read in the round of the event loop after it.
+      if (log.at(-1).type === "model_response") setImmediate(() => t.press(ESC));
+      return save(id, log, ...more);
+    };
+    await t.type("go\r");
+    assert.equal((await run.result).stopReason, "interrupted");
+    assert.equal(ran, false);
+  });
+
   test("esc then enter interrupts and sends; idle ctrl+enter just sends; alt+enter is not a key", async () => {
     const t = setup();
     await t.type("hi\x1b[13;5u");
     assert.deepEqual(t.tasks, ["hi"]);
     await t.type("tab\t");
     assert.deepEqual(t.runs[0].sent, [], "tab does not steer");
-    await t.type("\x15later\r");
+    await t.type("\x15later\x1b[13;5u");
     await t.type("now");
     await t.type(ESC); // Esc stops; what is typed stays
     await new Promise((r) => setTimeout(r, 60)); // the lone-Esc timeout
     assert.deepEqual(t.runs[0].sent.at(-1), { type: "interrupt" });
     assert.match(await t.screen(), /❯ now/);
-    await t.type("\r"); // Enter before the stop lands: queued with the rest
+    await t.type("\r"); // Enter before the stop lands: it goes with the rest
     t.runs[0].end("interrupted");
     await t.screen();
     assert.deepEqual(t.tasks, ["hi", "later\n\nnow"]);
@@ -561,12 +861,25 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ Tool output +\[full\] +brief +all of it/);
     await t.type("\r");
     assert.match(await t.screen(), /thinking: full · tool output: full/);
-    assert.deepEqual(t.saved.at(-1), { scheme: "pure", theme: "dark", thinking: "full", toolOutput: "full" });
+    assert.deepEqual(t.saved.at(-1), { thinking: "full", toolOutput: "full" }, "only what was changed");
     // A scheme by name.
     await t.type("/view colours dracula\r");
     assert.match(await t.screen(), /colours: Dracula/);
-    assert.equal(t.saved.at(-1).scheme, "dracula");
+    assert.deepEqual(t.saved.at(-1), { scheme: "dracula" });
     assert.match(await t.screen(), /∴ Thinking\n {2}weighing the options/);
+  });
+
+  test("a coloured line of a command wraps between words and keeps its indent", async () => {
+    const line = "\x1b[36mread\x1b[39m \x1b[90mReads a text file with its line numbers, from any line on\x1b[39m";
+    const t = setup({
+      cols: 40,
+      hostOver: {
+        command: async (_name, _arg, out) => (out.print(line), out.print("\x1b[90m    a server that says no\tin more than one row\x1b[39m"), true),
+      },
+    });
+    await t.type("/tools\r");
+    assert.match(await t.screen(), /\n {2}read Reads a text file with its line\n {2}numbers, from any line on\n/);
+    assert.match(await t.screen(), /\n {6}a server that says no +in\n {6}more than one row\n/, "also when the colour starts before the indent");
   });
 
   test("/view picker saves a background-only change on Enter", async () => {
@@ -576,7 +889,7 @@ describe("cli interactive", () => {
     assert.match(await t.screen(), /❯ Background +dark +\[light\]/);
     assert.deepEqual(t.saved, []);
     await t.type("\r");
-    assert.deepEqual(t.saved, [{ scheme: "pure", theme: "light", thinking: "full", toolOutput: "brief" }]);
+    assert.deepEqual(t.saved, [{ theme: "light" }]);
     assert.match(await t.screen(), /background: light/);
     await t.type("/view\r");
     await t.type("\r");
@@ -895,6 +1208,19 @@ describe("cli interactive", () => {
     assert.deepEqual(t.configured, ["relay"]);
   });
 
+  test("first run: an official API that has its credentials can be chosen as it is", async () => {
+    const t = setup({ rows: 30, firstRun: { home: "/h/.pure", official: { anthropic: true } } });
+    assert.match(await t.screen(), /2\. relay .*\n {4}3\. openai +OpenAI Responses .*key set\n {4}4\. anthropic +Anthropic Messages · key set\n/);
+    await t.type("4");
+    assert.deepEqual(t.configured, ["anthropic"]);
+  });
+
+  test("first run: why the chosen provider can't be used is said whole, also in a narrow window", async () => {
+    const problem = 'the saved provider "corp" can\'t be used: CORP_API_KEY is not set';
+    const t = setup({ rows: 40, cols: 44, firstRun: { home: "/h/.pure", problem } });
+    assert.ok((await t.screen()).replace(/\s+/g, " ").includes(problem));
+  });
+
   test("adding an endpoint: when its models can't be listed, it says why and takes a typed id", async () => {
     const t = setup({ rows: 30, listed: { models: [], problem: "the endpoint refused the key (401); esc goes back to it" } });
     await t.type("/provider\r");
@@ -1124,7 +1450,7 @@ describe("cli interactive", () => {
 
     await t.type("/model\r");
     await t.type("relay\x1b[B\r"); // same id, different provider, missing key
-    assert.match(await t.screen(), /the relay provider needs RELAY_KEY/);
+    assert.match(await t.screen(), /the relay provider can't be used: RELAY_KEY is not set/);
     assert.equal(session.label, "corp/test-model");
     assert.equal(session.effort, "high");
     assert.deepEqual(ran.at(-1), ["model", "relay/test-model"]);
