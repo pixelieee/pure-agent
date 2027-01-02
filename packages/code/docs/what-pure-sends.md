@@ -489,6 +489,14 @@ The user asked a side question while the main task continues. Answer it in one r
 A tool call of the main task that has no result yet gets the placeholder result `No result yet: this call is
 still running or waiting for approval in the main conversation.`
 
+When shell commands run meanwhile, also one that a call waits for, a `shell` notice says which, and the last 5 lines each printed:
+
+```text
+Commands that run now:
+- <the model's words for it, or the command> (<id>), for <time>. It printed last:
+  <line>
+```
+
 ## Answers while a task runs
 
 An `--rpc` client can have a message answered at once, before the running task gets it

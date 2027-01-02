@@ -200,6 +200,7 @@ export class Loop {
       if (rt.signal.aborted) return finish("interrupted");
       if (turns >= maxTurns) return finish("max_turns");
       this.host.logNews(rt);
+      rt.lastTurn = turns + 1 >= maxTurns; // from here on no message is taken, also not one that comes while it compacts
       this.host.replayCompaction(rt);
       if (compactNext && this.host.options.compaction !== false && !this.host.replay) {
         compactNext = false;

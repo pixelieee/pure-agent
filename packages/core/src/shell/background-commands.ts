@@ -3,10 +3,10 @@
 import { randomInt } from "node:crypto";
 import type { Background, BackgroundReport } from "../background.js";
 import { ToolError, type Executor, type LogEvent, type Tool } from "../types.js";
-import { Command, type CommandInfo, type CommandSpec, type StoppedBy } from "./command.js";
+import { Command, type CommandInfo, type CommandSpec, type MovedBy, type StoppedBy } from "./command.js";
 import { backgroundTools } from "./tools.js";
 import { cutOff } from "./cut-off.js";
-import { endNotice, stillRunning } from "./words.js";
+import { endNotice, progress, stillRunning } from "./words.js";
 
 /** Commands that may run in the background at once. One that gets there because its time is up is not refused. */
 const MAX_RUNNING = 8;
@@ -15,6 +15,8 @@ const LIMIT_MS = 3_600_000;
 /** How long the start of a service is watched at most, and how long it has to be quiet after it printed something. */
 const START_MS = 10_000;
 const QUIET_MS = 1_500;
+/** How long a call goes on waiting for its command when the user has written. Most commands end in this time, and need no notice then. */
+const GRACE_MS = 3_000;
 /** The source of its notices. */
 const SOURCE = "shell";
 
@@ -49,6 +51,8 @@ export class BackgroundCommands implements Background {
   private over = false;
   /** How long one may run in the background now at the most (endWithin), in milliseconds. */
   private most = Infinity;
+  /** The user has written, and the model has not read it: no call is to hold up the next turn for long. */
+  private hurry = false;
 
   constructor(private readonly options: BackgroundCommandsOptions = {}) {
     this.tools = backgroundTools(this);
@@ -60,6 +64,15 @@ export class BackgroundCommands implements Background {
   }
 
   /**
+   * What runs now and the last lines it printed, as text for a model that is asked something beside the run (`Agent.aside`).
+   * Undefined when nothing runs.
+   */
+  progress(): string | undefined {
+    const running = [...this.commands.values()].filter((c) => !c.ended);
+    return running.length ? progress(running) : undefined;
+  }
+
+  /**
    * Start a command in the foreground. `onOutput` gets what it prints while it is there.
    * @internal For the tools, as are checkRoom(), move(), untilEnd(), untilStarted() and find().
    */
@@ -68,6 +81,7 @@ export class BackgroundCommands implements Background {
     const c = new Command({ ...spec, id: this.newId() }, exec, onOutput);
     this.commands.set(c.spec.id, c);
     void c.done.then(() => this.ended(c));
+    if (this.hurry) this.moveSoon(c);
     return c;
   }
 
@@ -85,7 +99,7 @@ export class BackgroundCommands implements Background {
    * Let a command go on without the call that started it, for `limitMs` at most.
    * @internal
    */
-  move(c: Command, limitMs = LIMIT_MS): void {
+  move(c: Command, by: MovedBy, limitMs = LIMIT_MS): void {
     if (c.ended || c.inBackground) return;
     let dir: string | undefined;
     try {
@@ -93,7 +107,7 @@ export class BackgroundCommands implements Background {
     } catch {
       // No place for a file: the command goes on without one.
     }
-    c.toBackground(dir);
+    c.toBackground(by, dir);
     if (!c.spec.service) c.limitTo(Math.min(limitMs, this.most));
     this.changed(c);
   }
@@ -108,7 +122,7 @@ export class BackgroundCommands implements Background {
     let leave = () => {};
     const left = new Promise<void>((resolve) => {
       leave = resolve;
-      timer = setTimeout(resolve, ms);
+      timer = setTimeout(resolve, this.hurry ? Math.min(ms, GRACE_MS) : ms);
       signal.addEventListener("abort", leave, { once: true });
       this.looking.add(leave);
     });
@@ -140,8 +154,8 @@ export class BackgroundCommands implements Background {
    */
   moveAll(): number {
     for (const leave of [...this.looking]) leave();
-    const waited = [...this.commands.values()].filter((c) => !c.inBackground && !c.ended);
-    for (const c of waited) this.move(c);
+    const waited = this.waitedFor();
+    for (const c of waited) this.move(c, "user");
     return waited.length;
   }
 
@@ -216,6 +230,7 @@ export class BackgroundCommands implements Background {
 
   /** One report for each command: what one printed can't pass for the end of another. */
   take(): BackgroundReport | undefined {
+    this.hurry = false; // asked before each turn, which reads what the user wrote
     const c = this.background().find((b) => b.ended && !b.told);
     if (!c) return undefined;
     c.told = true;
@@ -225,6 +240,13 @@ export class BackgroundCommands implements Background {
   async wait(signal: AbortSignal): Promise<boolean> {
     while (!this.due && this.active && !signal.aborted) await this.nextEnd(signal);
     return this.due;
+  }
+
+  /** A look is answered now, and a call that waits for its command gets a few seconds more. */
+  steered(): void {
+    this.hurry = true;
+    for (const leave of [...this.looking]) leave();
+    for (const c of this.waitedFor()) this.moveSoon(c);
   }
 
   remind(): BackgroundReport | undefined {
@@ -238,6 +260,16 @@ export class BackgroundCommands implements Background {
   }
 
   // ---
+
+  /** The commands that calls are waiting for. */
+  private waitedFor(): Command[] {
+    return [...this.commands.values()].filter((c) => !c.inBackground && !c.ended);
+  }
+
+  private moveSoon(c: Command): void {
+    const timer = setTimeout(() => this.move(c, "message"), GRACE_MS);
+    void Promise.race([c.done, c.moved]).then(() => clearTimeout(timer));
+  }
 
   /** An end that the model has not heard of. */
   private get due(): boolean {

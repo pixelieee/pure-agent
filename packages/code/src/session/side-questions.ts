@@ -34,10 +34,12 @@ export class SideQuestions {
   /** The last question of /btw and its answer, for a bare /btw. */
   last?: { question: string; answer: AsideResult };
   private readonly agent: () => Agent;
+  private readonly progress: () => string | undefined;
 
-  /** `agent` gives the agent of the moment: a session changes it with the model. */
-  constructor(agent: () => Agent) {
+  /** `agent` gives the agent of the moment: a session changes it with the model. `progress`: how far the commands are that run now. */
+  constructor(agent: () => Agent, progress: () => string | undefined = () => undefined) {
     this.agent = agent;
+    this.progress = progress;
   }
 
   /** /btw. */
@@ -58,7 +60,8 @@ export class SideQuestions {
   }
 
   private async send(note: TextBlock, text: string, { images = [], ...opts }: AskOptions): Promise<AsideResult> {
-    const r = await this.agent().aside([note, ...blocksOf(text, images)], opts);
+    const now = this.progress();
+    const r = await this.agent().aside([note, ...(now ? [noticeBlock(now, "shell")] : []), ...blocksOf(text, images)], opts);
     this.count(r.usage);
     return r;
   }

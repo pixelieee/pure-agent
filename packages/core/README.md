@@ -157,6 +157,8 @@ const agent = new Agent({ tools: [read, write, edit, ...commands.tools], backgro
 - At most 8 can be started at once. One that is no service is stopped after an hour, or after its `timeout_seconds`.
 - All of the output, up to 50 million characters for each command, is in a file in `dir`. Without `dir` there are no files.
 - `list()` and `onChange` are for showing them, and `moveAll()` sends the commands that calls are waiting for to the background.
+- When the run is sent a message, a command that a call waits for goes to the background after 3 seconds, so that the model reads the
+  message soon and the command goes on. A look is answered at once.
 - After a compaction the model is told again what is running.
 - A sub-agent's commands run to their end, or are killed when their time is up, and it can't look at the others. A fork does not
   get the parent's `background`, and can start none in the background. Give both `foregroundTools(tools)`, which has the plain `shell` in place of these three. A tool that you wrapped is not
@@ -261,7 +263,7 @@ an error result; any other exception is a bug.
 | `deferred` | None. Tools reached through `tool_search` and `tool_call` |
 | `compaction` | On, window unknown: `{ contextWindow?, reserveTokens?, keepTokens?, prompt? }`, or `false` |
 | `maxDepth`, `maxConcurrent`, `maxResultChars` | 1, 4, 32000: sub-agents can't start their own; 4 run at once; longer answers are cut to their end |
-| `maxTurns`, `maxTokens` | No limit of model turns per run, so set one for a run that nobody watches; 64000 output tokens per turn |
+| `maxTurns`, `maxTokens` | No limit of model turns per run, so set one for a run that nobody watches; 64000 output tokens per turn. A message that comes in the last turn is not read in this run. With `limitNotices` that turn has no tools, and what works in the background is stopped before it |
 | `log` | A log to resume from |
 | `replay` | A recorded log to replay, with recorded or re-executed tool results |
 | `showThinking`, `fallbacks`, `compat` | `true`, `true`, `false` |

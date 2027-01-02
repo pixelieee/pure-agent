@@ -1,9 +1,13 @@
 // What the model is told about its background commands. Facts only: what is running, how it ended, what it printed.
 import { startOf } from "../cut.js";
-import type { Command, CommandInfo } from "./command.js";
+import type { Command, CommandInfo, MovedBy } from "./command.js";
 
 /** Lines of output in the notice of an end. */
 const NOTICE_LINES = 20;
+/** Lines of output of each command in progress(). */
+const PROGRESS_LINES = 5;
+/** Characters of one such line: a progress bar may be a long one. */
+const LINE_MAX = 300;
 /** Characters of a command that is named in a text. */
 const NAME_MAX = 200;
 
@@ -19,9 +23,12 @@ export function duration(ms: number): string {
 /** Output may contain anything, also what looks like the end of a notice. */
 export const quoted = (text: string) => text.replace(/<(\/?notice)/gi, "&lt;$1");
 
-/** The command on one line, cut. */
-function nameOf({ command }: CommandInfo): string {
-  const line = command.trim().replace(/\s*\n\s*/g, " ");
+/** What is said of a command in a list: what it is for, or else the command itself. */
+const titleOf = (c: CommandInfo): string => oneLine(c.description ?? c.command);
+
+/** A text on one line, cut. */
+function oneLine(text: string): string {
+  const line = text.trim().replace(/\s*\n\s*/g, " ");
   const cut = startOf(line, NAME_MAX);
   return cut === line ? line : `${cut}…`;
 }
@@ -45,12 +52,13 @@ export function stateOf(c: CommandInfo): string {
   }
 }
 
-/** The result of a call whose command goes on without it. `why`: its time was up, the user moved it, or the model asked for it. */
-export function goesOn(c: CommandInfo, why: "asked" | "time" | "user", soFar: string): string {
+/** The result of a call whose command goes on without it. */
+export function goesOn(c: CommandInfo, why: MovedBy, soFar: string): string {
   const begin = {
     asked: `Running in the background as ${c.id}.`,
     time: `Not ended after ${took(c)}: it goes on in the background as ${c.id}, so there is no need to start it again.`,
     user: `The user moved it to the background after ${took(c)}, where it goes on as ${c.id}.`,
+    message: `The user has written to you, so it goes on in the background as ${c.id}, after ${took(c)}.`,
   }[why];
   const end = c.service
     ? "It is a service: the task does not wait for it, and it goes on after the task."
@@ -84,14 +92,30 @@ export function endNotice(command: Command, closed = false): string {
   const head = [
     `The background command ${c.id} ${how}.`,
     ...(c.description ? [`Purpose: ${quoted(c.description)}`] : []),
-    `Command: ${quoted(nameOf(c))}`,
+    `Command: ${quoted(oneLine(c.command))}`,
     ...(c.file && !all ? [`All of its output: ${c.file}`] : []),
   ];
   return `${head.join("\n")}\n\n${output}`;
 }
 
+/** How far the commands are that run now, those of a call that waits too: for an answer beside the run. */
+export function progress(commands: Command[]): string {
+  const parts = commands.map((command) => {
+    const c = command.info();
+    const where = command.inBackground ? `${c.id}${c.service ? ", a service" : ""}` : "a call waits for it";
+    const last = command
+      .last(PROGRESS_LINES)
+      .text.split("\n")
+      .map((l) => l.trimEnd())
+      // A progress bar writes over itself: what it shows now is what follows the last return.
+      .map((l) => `  ${quoted(startOf(l.slice(l.lastIndexOf("\r") + 1), LINE_MAX))}`);
+    return `- ${quoted(titleOf(c))} (${where}), for ${took(c)}. ${last.join("").trim() ? `It printed last:\n${last.join("\n")}` : "It has printed nothing."}`;
+  });
+  return `Commands that run now:\n${parts.join("\n")}`;
+}
+
 /** What is still running, for a conversation whose beginning was summarized. */
 export function stillRunning(commands: CommandInfo[]): string {
-  const lines = commands.map((c) => `- ${c.id}${c.service ? " (a service)" : ""}, for ${took(c)}: ${quoted(c.description ?? nameOf(c))}`);
+  const lines = commands.map((c) => `- ${c.id}${c.service ? " (a service)" : ""}, for ${took(c)}: ${quoted(titleOf(c))}`);
   return `Still running in the background:\n${lines.join("\n")}`;
 }

@@ -34,6 +34,9 @@ export interface CommandInfo {
   file?: string;
 }
 
+/** Why a command goes on without the call that started it: the model asked for it, the call's time was up, the user moved it, or has written. */
+export type MovedBy = "asked" | "time" | "user" | "message";
+
 /** What to run, and what is known about it. */
 export interface CommandSpec {
   id: string;
@@ -47,8 +50,8 @@ export class Command {
   readonly startedAt = Date.now();
   /** Resolves once it has ended and its file is written; never rejects. */
   readonly done: Promise<void>;
-  /** Resolves when it goes to the background. */
-  readonly moved: Promise<void>;
+  /** Resolves when it goes to the background, with the reason. */
+  readonly moved: Promise<MovedBy>;
   /** The model knows that it has ended. */
   told = false;
   inBackground = false;
@@ -59,7 +62,7 @@ export class Command {
   endedAt?: number;
   private stopping?: StoppedBy;
   private readonly killer = new AbortController();
-  private letGo!: () => void;
+  private letGo!: (by: MovedBy) => void;
   private early?: OutputBuffer = new OutputBuffer(EARLY_MAX);
   /** Twice what is shown of it, so that what is left out is cut once, in the middle of what is here. */
   private unseen = new OutputBuffer(2 * UNSEEN_MAX);
@@ -110,14 +113,14 @@ export class Command {
   }
 
   /** Go on without the call that started it, with the output in a file in `dir`. */
-  toBackground(dir?: string): void {
+  toBackground(by: MovedBy, dir?: string): void {
     if (this.inBackground || this.ended) return;
     this.inBackground = true;
     this.onOutput = undefined;
     if (dir !== undefined) this.file = OutputFile.create(dir, this.spec.id);
     this.file?.add(String(this.early));
     this.early = undefined;
-    this.letGo();
+    this.letGo(by);
   }
 
   /** Stop it when it still runs after `ms`. Of several limits the earliest counts. */
