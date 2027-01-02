@@ -238,6 +238,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- The line that says a worker has ended no longer stands in the middle of the answer that the model is writing.
 - A key typed in `/provider` for a provider whose `keyEnv` ends in `_BASE_URL` (such as `RELAY_BASE_URL`) now moves to a
   `*_API_KEY` variable instead of being saved under `*_BASE_URL` and ignored at the next start; a key saved that way is removed. A new key for one
   provider no longer removes another provider's key saved under the `*_BASE_URL` beside it.

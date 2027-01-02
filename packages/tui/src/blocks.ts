@@ -406,6 +406,8 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
   if (card.name === "shell" && opts.shell) target = highlight([target], opts.shell, t)[0];
   const rows = [truncate(head + target + right, width, g.ellipsis)];
 
+  /** What stands before the first row of the detail, as wide as the 5 cells before the others: the sign has two cells in ASCII. */
+  const lead = `  ${t.fg("muted", g.result)}${" ".repeat(3 - stringWidth(g.result))}`;
   // Detail: errors and denials replace the output; diffs keep their tint.
   let detail: string[];
   if (card.state === "error") detail = lines(safe(card.output ?? "")).map((l) => t.fg("error", l));
@@ -418,7 +420,7 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
     const tail = liveTail(card.live);
     detail = tail.lines.map((l) => t.fg("muted", truncate(safe(l), Math.max(1, width - 5), g.ellipsis)));
     if (tail.earlier) detail.unshift(t.fg("muted", `${g.ellipsis} ${tail.earlier} earlier line${tail.earlier === 1 ? "" : "s"}`));
-    return [...rows, ...detail.map((r, i) => (i ? "     " : `  ${t.fg("muted", g.result)}  `) + r)];
+    return [...rows, ...detail.map((r, i) => (i ? "     " : lead) + r)];
   } else {
     // Output that holds a unified diff (git diff) gets diff colours.
     const diff = d.detail.some((l) => l.startsWith("@@ "));
@@ -431,7 +433,7 @@ export function toolCard(card: ToolCardData, width: number, look: Look, opts: To
   // Hiding one row behind a hint row saves nothing.
   const shown = opts.expanded || detail.length <= max + 1 ? detail : detail.slice(0, max);
   if (shown.length < detail.length) shown.push(t.fg("muted", `${g.ellipsis} ${detail.length - shown.length} more lines ${g.separator} ctrl+o`));
-  shown.forEach((r, i) => rows.push((i ? "     " : `  ${t.fg("muted", g.result)}  `) + truncate(r, Math.max(1, width - 5), g.ellipsis)));
+  shown.forEach((r, i) => rows.push((i ? "     " : lead) + truncate(r, Math.max(1, width - 5), g.ellipsis)));
   return rows;
 }
 

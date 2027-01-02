@@ -146,6 +146,28 @@ describe("tui transcript", () => {
     );
   });
 
+  test("rows about something beside the task wait for the end of the answer that is being written", () => {
+    for (const end of [
+      { type: "model_response", message: { usage, content: [] } },
+      { type: "retry", reason: "overloaded" },
+      { type: "done", stopReason: "interrupted" },
+    ])
+      for (const smooth of [false, true]) {
+        const { t, out, feed } = setup(60, { smooth });
+        t.aside(["worker one is done"]);
+        assert.deepEqual(out.splice(0), ["", "worker one is done"], "nothing is written");
+        feed({ type: "text", delta: "Both done:\n\n1. the tests" });
+        t.aside(["worker two is done"]);
+        feed({ type: "text", delta: " and\n\n2. the title" });
+        assert.ok(!out.includes("worker two is done"), end.type);
+        feed(end);
+        const said = out.filter((r) => /2\. the title|worker two/.test(r)).map((r) => r.trim());
+        assert.deepEqual(said, end.type === "retry" ? ["worker two is done"] : ["2. the title", "worker two is done"], end.type);
+        t.aside(["worker three is done"]);
+        assert.equal(out.at(-1), "worker three is done");
+      }
+  });
+
   test("a retry clears uncommitted partial text and thinking from the failed attempt", () => {
     for (const smooth of [false, true]) {
       const textCase = setup(60, { smooth });

@@ -228,6 +228,21 @@ export class Transcript {
     this.block(rows);
   }
 
+  /** Rows about something beside the task (a worker's or a command's end): not in the middle of an answer, but once that is whole. */
+  aside(rows: string[]): void {
+    if (this.answering) this.asides.push(rows);
+    else this.print(rows);
+  }
+
+  /** The model writes an answer now, and what waits for its end. */
+  private answering = false;
+  private asides: string[][] = [];
+
+  private answered(): void {
+    this.answering = false;
+    for (const rows of this.asides.splice(0)) this.print(rows);
+  }
+
   push({ agent, time, event: e }: AgentEnvelope): void {
     if (agent !== this.root) return;
     switch (e.type) {
@@ -250,6 +265,7 @@ export class Transcript {
       case "text":
         this.endThinking(time);
         this.streamed(time, e.delta, true);
+        this.answering = true;
         if (this.reveal) return this.reveal.push(e.delta);
         this.text += e.delta;
         this.commitParagraphs();
@@ -313,6 +329,7 @@ export class Transcript {
         this.thinking = null;
         this.reveal?.flush();
         this.text = "";
+        this.answered();
         this.speaking = false;
         this.out.estimate = 0;
         this.stage = { kind: "sending", since: time };
@@ -483,6 +500,7 @@ export class Transcript {
     if (this.reveal?.pending) this.text += this.reveal.flush();
     if (this.text.trim()) this.commitText(this.text);
     this.text = "";
+    this.answered();
   }
 
   private commitText(text: string): void {
