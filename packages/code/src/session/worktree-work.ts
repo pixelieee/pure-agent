@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { gitIn } from "../common/git.js";
 import { plural } from "../common/plural.js";
+import { quotedString } from "../common/quoted.js";
 
 /** The commit as it is named to the lead. */
 export const short = (commit: string): string => commit.slice(0, 12);
@@ -11,11 +12,20 @@ export const short = (commit: string): string => commit.slice(0, 12);
 const lines = (text: string): string[] => text.split("\n").filter(Boolean);
 const head = async (dir: string): Promise<string> => (await gitIn(dir, ["rev-parse", "HEAD"])).trim();
 
-/** Throws when git would run a program that the repository's own settings name. The user's own are fine: Git LFS is one. */
-export async function noFilters(project: string): Promise<void> {
-  const named = ["config", "--show-scope", "--includes", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"];
-  const filters = await gitIn(project, named).catch(() => "");
-  if (/^(?:local|worktree)\s/m.test(filters)) throw new Error("the repository's own git settings have a filter program, which pure does not run");
+/** Settings that name a program which git runs on its own, and those that hold only in some folders and so may name one there. */
+const PROGRAMS =
+  "^(filter\\..*\\.(clean|smudge|process)|hook\\..*|includeif\\..*|lfs\\.(customtransfer\\..*|extension\\..*|standalonetransferagent))$";
+
+/** Throws when git could run a program in `dir` that the repository's own settings name. The user's own are fine: Git LFS is one. */
+export async function noPrograms(dir: string): Promise<void> {
+  const named = await gitIn(dir, ["config", "--show-scope", "--includes", "--name-only", "--get-regexp", PROGRAMS]).catch(
+    (err: { code?: unknown }) => {
+      if (err.code === 1) return ""; // there is none
+      throw err;
+    },
+  );
+  const own = /^(?:local|worktree)\s+(.*)/m.exec(named)?.[1];
+  if (own !== undefined) throw new Error(`the repository's own git settings have ${quotedString(own, 200)}, and pure runs no program that they name`);
 }
 
 /** So many changed files are compared with what git would write. */
@@ -92,7 +102,7 @@ async function has(project: string, commit: string): Promise<boolean> {
 
 /** What is in the worktree after a task that began at `since` (ms), in the words for the lead. `base`: the commit it was made from. */
 export async function told(dir: string, project: string, base: string | undefined, since: number): Promise<string> {
-  await noFilters(project);
+  await noPrograms(dir);
   const from = base ?? (await head(project));
   const [at, made, left, { open, ignored }, stashes] = await Promise.all([
     head(dir),
@@ -119,7 +129,7 @@ export async function told(dir: string, project: string, base: string | undefine
 
 /** Whether the project's last commit has all that is in the worktree, apart from files that git ignores. */
 export async function allIn(project: string, dir: string, base?: string): Promise<boolean> {
-  await noFilters(project);
+  await noPrograms(dir);
   const at = await head(dir);
   if (at !== base && !(await has(project, at))) return false;
   for (const commit of await leftBehind(dir, project)) if (!(await has(project, commit))) return false;

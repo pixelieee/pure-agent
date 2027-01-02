@@ -50,7 +50,7 @@ Approvals are kept in `~/.pure/hook-approvals.json`. When project hooks wait, pu
 | `command` | A string runs in a shell: `sh`, on Windows the bash that the [`shell` tool](windows-and-terminals.md#shell-commands) finds, and PowerShell where there is none. A list runs the program directly: a path, or a name on PATH |
 | `shell` | `sh`, `bash`, `powershell` or `cmd`, for a string command. On Windows `sh` and `bash` are the same bash, and the hook fails where there is none. The `shell` setting has no part in this. See [below](#on-windows) |
 | `timeout` | Seconds, 1 to 600. Default 60 |
-| `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal |
+| `onFailure` | `continue` (default) ignores a hook that fails; `block` treats a failure as a refusal. Use it for a guard, above all one that needs files which are not in every copy of the project ([a worker's worktree](subagents.md#a-worktree-for-a-worker) lacks what git ignores) |
 | `name` | Shown when the hook fails or refuses |
 | `enabled` | `false` turns the hook off; `/hooks` still lists it |
 

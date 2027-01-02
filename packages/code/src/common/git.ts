@@ -1,6 +1,6 @@
 // git as pure itself runs it: with fixed settings, so that neither the user's taste nor the repository changes what it does.
 import { execFile } from "node:child_process";
-import { resolveProgram } from "@pure-agent/core";
+import { envWithoutKeys, resolveProgram } from "@pure-agent/core";
 
 const SET = [
   "core.quotepath=off",
@@ -25,9 +25,12 @@ const ELSEWHERE = new Set(
 export const byFolder = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !ELSEWHERE.has(name.toUpperCase())));
 
-/** As git(), for the repository that the folder `cwd` is in, whatever the environment says. */
+/**
+ * As git(), for the repository that the folder `cwd` is in, whatever the environment says. What git starts gets no keys, and
+ * Git LFS fetches nothing: its files are the pointers that the repository has.
+ */
 export const gitIn = (cwd: string, args: readonly string[], encoding?: BufferEncoding): Promise<string> =>
-  git(cwd, args, { env: byFolder(process.env), encoding });
+  git(cwd, args, { env: { ...byFolder(envWithoutKeys()), GIT_LFS_SKIP_SMUDGE: "1" }, encoding });
 
 /**
  * What git prints for `args` in `cwd`: a diff driver, colour or pager doesn't change the text, and reading a change starts no

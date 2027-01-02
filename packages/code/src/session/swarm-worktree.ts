@@ -7,16 +7,16 @@ import { ToolError, emptyUsage } from "@pure-agent/core";
 import { gitIn as git } from "../common/git.js";
 import { plural } from "../common/plural.js";
 import { quotedString } from "../common/quoted.js";
-import { inside, repoRoot } from "../common/repo-root.js";
+import { repoRoot } from "../common/repo-root.js";
 import type { WorkerEnd, WorkerMessage, WorkerProcess } from "./worker.js";
-import { allIn, noFilters, told } from "./worktree-work.js";
+import { allIn, noPrograms, told } from "./worktree-work.js";
 
 /** Where the copies are, and what has to hold in one. */
 export interface Worktrees {
   /** The folder that they are made in. */
   folder: string;
-  /** Throws when a worker can't go by the copy `cwd` as it does by the project. Asked once, when it is made. */
-  check?(cwd: string): void;
+  /** What the copy `cwd` has otherwise than the project, so that a worker can't go by it. Asked before each task. */
+  check?(cwd: string): string | undefined;
 }
 
 /** How pure locks a copy while a worker is at work in it: with its process id, so that the lock of one that was killed is known. */
@@ -51,8 +51,6 @@ export class Worktree {
     readonly dir: string,
     private readonly all: Worktrees,
     public base?: string,
-    /** It is not in the folder that this pure has for them. */
-    private readonly foreign = false,
   ) {
     this.cwd = path.join(dir, path.relative(repoRoot(project), path.resolve(project)));
   }
@@ -67,9 +65,16 @@ export class Worktree {
     return new Worktree(project, path.join(all.folder, `${from}-${name}-${randomBytes(3).toString("hex")}`), all);
   }
 
-  /** The one that a saved worker has. One in another folder is left alone, and no task can begin in it. */
+  /** The one that a saved worker has. */
   static saved({ worktree, base }: { worktree?: string; base?: string }, project: string, all?: Worktrees): Worktree | undefined {
-    return all && worktree ? new Worktree(project, worktree, all, base, !inside(all.folder, worktree)) : undefined;
+    return all && worktree ? new Worktree(project, worktree, all, base) : undefined;
+  }
+
+  /** It is not one of the folders that this pure makes, or a link is in its place: it is left alone, and no task can begin in it. */
+  private get foreign(): boolean {
+    const name = path.relative(this.all.folder, this.dir);
+    if (!name || name === ".." || name.includes(path.sep) || path.isAbsolute(name)) return true;
+    return fs.lstatSync(this.dir, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
   }
 
   /** Whether it is on disk, and git still has it. A program that is in the folder can keep it there after that. */
@@ -113,25 +118,34 @@ export class Worktree {
     this.used = true;
     this.since = Date.now();
     return this.next(async () => {
-      if (this.foreign) throw new Error(`${this.dir} is not in the folder that this pure has for worktrees, ${this.all.folder}`);
+      if (this.foreign) throw new Error(`${this.dir} is not in the folder that this pure has for worktrees, ${this.all.folder}, or is a link`);
+      await noPrograms(this.project);
       const by = await this.freed();
       if (by === "pure") throw new Error("another pure has a worker at work in it");
-      if (!this.there) await this.add();
+      if (this.there) await this.fits();
+      else await this.add();
       if (!by) await git(this.project, ["worktree", "lock", "--reason", `pure ${process.pid}`, this.dir]);
     });
+  }
+
+  /** The project may have got other settings or hooks since it was made, and the worker may have changed them in it. */
+  private async fits(): Promise<void> {
+    await noPrograms(this.dir);
+    const other = this.all.check?.(this.cwd);
+    if (other) throw new Error(`${other} is not the same there as here: commit it, and bring the worktree to a commit that has it`);
   }
 
   private async add(): Promise<void> {
     const base = await git(this.project, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch((err: { code?: unknown }) => {
       throw new Error(err.code === "ENOENT" ? "git was not found" : "the repository has no commit to copy");
     });
-    await noFilters(this.project);
     fs.mkdirSync(this.all.folder, { recursive: true, mode: 0o700 });
     try {
       // --force: one that was there before and is gone is still on git's list. With a reflog, which tells of a commit that no branch has.
       await git(this.project, ["-c", "core.logAllRefUpdates=true", "worktree", "add", "--force", "--detach", this.dir, base.trim()]);
       if (!fs.existsSync(this.cwd)) throw new Error("this directory is not in the last commit");
-      this.all.check?.(this.cwd);
+      const other = this.all.check?.(this.cwd);
+      if (other) throw new Error(`${other} is not in the last commit as it is here: commit it first`);
     } catch (err) {
       if (this.there) await git(this.project, ["worktree", "remove", "--force", this.dir]).catch(() => {}); // nobody has worked in it
       throw err;
@@ -220,7 +234,7 @@ export function startIn(tree: Worktree, start: () => WorkerProcess): WorkerProce
       }
       process = start();
     } catch (err) {
-      return without(early, `its worktree could not be made: ${(err as Error).message}`);
+      return without(early, `its worktree could not be ${tree.there ? "used" : "made"}: ${(err as Error).message}`);
     }
     for (const message of early) process.steer(message);
     const end = await process.ended;

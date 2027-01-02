@@ -42,9 +42,9 @@ export interface LocalExecutorOptions {
   shell?: string;
 }
 
-function childEnv(pass: boolean | string[] = false): NodeJS.ProcessEnv | undefined {
-  if (pass === true) return undefined; // spawn's default: process.env as it is
-  const allowed = new Set((pass || []).map((n) => n.toUpperCase()));
+/** This process's environment without the variables that look like credentials, but with those named in `pass`: for a program that needs none. */
+export function envWithoutKeys(pass: string[] = []): NodeJS.ProcessEnv {
+  const allowed = new Set(pass.map((n) => n.toUpperCase()));
   const env: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(process.env)) {
     if (!SECRET_ENV.test(name) || allowed.has(name.toUpperCase())) env[name] = value;
@@ -261,7 +261,8 @@ export class LocalExecutor implements Executor {
     } catch (err) {
       return Promise.resolve({ stdout: "", stderr: `could not start the shell: ${(err as Error).message}`, exitCode: null });
     }
-    const env = childEnv(this.passSecrets);
+    // undefined: spawn's default, process.env as it is
+    const env = this.passSecrets === true ? undefined : envWithoutKeys(this.passSecrets || []);
     if (this.shell === "PowerShell") return runCommand(cmd, ["-NoProfile", "-NonInteractive", "-Command", command + PS_EXIT], { ...opts, cwd, env });
     const bash = bashCommand(command, cmd);
     return runCommand(cmd, bash.args, { ...opts, cwd, env: { ...(env ?? process.env), ...bash.env } });

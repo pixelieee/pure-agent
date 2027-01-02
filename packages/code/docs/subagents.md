@@ -155,6 +155,10 @@ parts that touch the same files. What the copy lacks has its price, so it is not
 
 The worker reads the project's `AGENTS.md`, skills, hooks and MCP servers in its worktree, as they were committed. It runs the hooks and
 servers that run for you. It does not start when `.pure/config.json`, or the script of a hook that runs, is not in the last commit as you
-have it, apart from line ends: a hook that guards something would be missing. Hooks run in the worktree, and `PURE_PROJECT_DIR` names it.
-git runs no hooks of the repository while pure makes the worktree, and a repository whose own git settings have a filter program gets none; filters in your own
-settings run, as those of Git LFS.
+have it, apart from line ends: a hook that guards something would be missing. That is looked at before each of its tasks. Hooks run in the
+worktree, and `PURE_PROJECT_DIR` names it. A hook that needs a file which git ignores, such as a package in `node_modules`, fails there until
+the worker has installed it; one that guards something should have [`"onFailure": "block"`](hooks.md), or its failure is ignored.
+
+git runs no hooks of the repository while pure makes the worktree. There is none for a repository whose own git settings (`.git/config`)
+name a program for git to run, such as a filter, a hook or a transfer program of Git LFS, or have an `includeIf`. Your own settings hold.
+Files in Git LFS are pointers in the worktree: `git lfs pull` there gets them.

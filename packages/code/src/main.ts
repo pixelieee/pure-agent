@@ -32,7 +32,7 @@ import { withMemory } from "./config/memory.js";
 import { Memory } from "./config/memory-set.js";
 import { enabledSkills, loadSkills } from "./config/skills.js";
 import { parseWorkerTrust, WORKER_TRUST, type WorkerTrust } from "./config/worker-trust.js";
-import { checkWorktree, trustIn } from "./config/worktree-setup.js";
+import { otherInWorktree, trustIn } from "./config/worktree-setup.js";
 import { byFolder } from "./common/git.js";
 import { agentModel } from "./session/agent-model.js";
 import { AgentSet } from "./session/agent-set.js";
@@ -375,7 +375,7 @@ const makeSwarm: MakeSwarm = (dir, past) => {
     offered: () => rolesOf(agents.offered),
     roles: () => rolesOf(agents.list),
     ...config.swarm,
-    worktrees: { folder: path.join(pureHome(), "worktrees"), check: (cwd) => checkWorktree(projectDir, cwd, hooks) },
+    worktrees: { folder: path.join(pureHome(), "worktrees"), check: (cwd) => otherInWorktree(projectDir, cwd, hooks) },
     launch: (role, file, prompt, cwd) => {
       const { label: model, effort } = agents.own(role) ?? { label: session.label, effort: session.effortUsed };
       return {

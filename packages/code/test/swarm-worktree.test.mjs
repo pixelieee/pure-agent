@@ -6,11 +6,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { workerArgs } from "../dist/cli/args.js";
-import { byFolder } from "../dist/common/git.js";
+import { byFolder, gitIn } from "../dist/common/git.js";
 import { HookApprovals, hookSet, loadHooks } from "../dist/config/hooks.js";
-import { checkWorktree, trustIn } from "../dist/config/worktree-setup.js";
+import { otherInWorktree, trustIn } from "../dist/config/worktree-setup.js";
 import { Swarm } from "../dist/session/swarm.js";
 import { Worktree } from "../dist/session/swarm-worktree.js";
+import { noPrograms } from "../dist/session/worktree-work.js";
 import { swarmTools } from "../dist/session/swarm-tools.js";
 import { api, client, tmp } from "./cli-harness.mjs";
 
@@ -165,26 +166,103 @@ test("no worktree outside of a git repository, without a commit, or where the pr
   none.start("a");
   assert.match(await none.report(), /its worktree could not be made: the repository has no commit to copy/);
 
-  const check = () => {
-    throw new Error("commit it first");
-  };
   const cwd = repository();
-  const other = setup(t, cwd, { check });
+  const other = setup(t, cwd, { check: () => "the settings file" });
   assert.ok(swarmTools(other.swarm, () => [GENERAL])[0].inputSchema.properties.worktree);
   other.start("a");
-  assert.match(await other.report(), /its worktree could not be made: commit it first/);
+  assert.match(await other.report(), /its worktree could not be made: the settings file is not in the last commit as it is here: commit it first/);
   assert.deepEqual([other.begun, fs.readdirSync(other.folder)], [[], []], "no worker began, and nothing is left");
 });
 
-test("git runs no filter program that the repository's own settings have", async (t) => {
-  const cwd = repository();
+test("git runs no program that the repository's own settings name", async (t) => {
   const ran = path.join(tmp(), "ran").replaceAll("\\", "/");
-  git(cwd, "config", "filter.x.smudge", `touch '${ran}'; cat`);
-  fs.writeFileSync(path.join(cwd, ".git", "info", "attributes"), "*.txt filter=x\n");
-  const { start, report } = setup(t, cwd);
-  start("a");
-  assert.match(await report(), /its worktree could not be made: the repository's own git settings have a filter program/);
+  const more = path.join(tmp(), "more");
+  const runs = `touch '${ran}'; cat`;
+  fs.writeFileSync(more, `[filter "x"]\n\tsmudge = "${runs}"\n`);
+  const settings = [
+    { "filter.x.smudge": runs },
+    { "hook.x.command": runs, "hook.x.event": "post-checkout" },
+    { "include.path": more },
+    { "includeIf.gitdir:**/.git/worktrees/**.path": more },
+    { "lfs.standalonetransferagent": "x" },
+    { "lfs.customtransfer.x.path": runs },
+    { "lfs.extension.x.smudge": runs },
+  ];
+  await Promise.all(
+    settings.map(async (set) => {
+      const cwd = repository();
+      for (const [name, value] of Object.entries(set)) git(cwd, "config", name, value);
+      fs.writeFileSync(path.join(cwd, ".git", "info", "attributes"), "*.txt filter=x\n");
+      const { start, report } = setup(t, cwd);
+      start("a");
+      const text = await report();
+      assert.match(
+        text,
+        /its worktree could not be made: the repository's own git settings have \\"[^"]+", and pure runs no program/,
+        Object.keys(set)[0],
+      );
+    }),
+  );
   assert.equal(fs.existsSync(ran), false);
+});
+
+test("nor one that is named only after the worktree was made, or when git can't say what is set", async () => {
+  const cwd = repository();
+  const tree = await treeOf(cwd);
+  const file = path.join(cwd, ".git", "config");
+  const was = fs.readFileSync(file, "utf8");
+  git(cwd, "config", "filter.x.clean", "cat");
+  assert.match(await tree.done(), /git could not say what is in it: .*filter\.x\.clean/);
+  await assert.rejects(tree.make(), /filter\.x\.clean/);
+  assert.equal(await tree.release(), true, "it stays");
+  fs.writeFileSync(file, `${was}[include]\n\tpath = ${JSON.stringify(file.replaceAll("\\", "/"))}\n`); // includes itself
+  await assert.rejects(noPrograms(cwd), (err) => err.code !== 1 && /include/.test(err.message));
+  await assert.rejects(tree.make(), /include/);
+  fs.writeFileSync(file, was);
+  await tree.make();
+  await tree.done();
+  assert.equal(await tree.release(), false);
+});
+
+test("what git starts has no keys in its environment, and Git LFS fetches nothing", async (t) => {
+  process.env.SOME_API_KEY = "k";
+  t.after(() => delete process.env.SOME_API_KEY);
+  const said = await gitIn(repository(), ["-c", 'alias.env=!echo "[$SOME_API_KEY] [$GIT_LFS_SKIP_SMUDGE]"', "env"]);
+  assert.equal(said.trim(), "[] [1]");
+});
+
+test("a worktree that no longer has the project's settings takes no further task, and keeps its work", async (t) => {
+  const cwd = repository();
+  let other;
+  const { start, tell, report, begun, whereIs } = setup(t, cwd, { check: () => other });
+  start("a");
+  tell("a", "end");
+  await report();
+  other = ".pure/config.json";
+  write(whereIs("a"), "work.txt");
+  tell("a", "more");
+  assert.match(
+    await report(),
+    /its worktree could not be used: \.pure\/config\.json is not the same there as here: commit it, and bring the worktree/,
+  );
+  assert.equal(begun.length, 1);
+  assert.ok(fs.existsSync(path.join(whereIs("a"), "work.txt")));
+});
+
+test("a saved worktree that is no folder of pure's own is left alone", async () => {
+  const cwd = repository();
+  const folder = path.join(tmp(), "worktrees");
+  const elsewhere = path.join(tmp(), "theirs");
+  git(cwd, "worktree", "add", "-q", "--detach", elsewhere);
+  fs.mkdirSync(folder);
+  fs.symlinkSync(elsewhere, path.join(folder, "link"), "junction");
+  fs.symlinkSync(path.dirname(elsewhere), path.join(folder, "up"), "junction");
+  for (const worktree of [path.join(folder, "link"), path.join(folder, "up", "theirs"), folder, elsewhere]) {
+    const tree = Worktree.saved({ worktree }, cwd, { folder });
+    await assert.rejects(tree.make(), /is not in the folder that this pure has for worktrees, .*, or is a link/, worktree);
+    assert.equal(await tree.release(), true, worktree);
+  }
+  assert.ok(fs.existsSync(path.join(elsewhere, "sub", "a.txt")));
 });
 
 test("a worker that is stopped while its worktree is made never begins", async (t) => {
@@ -228,15 +306,15 @@ test("a worker in a worktree runs the hooks that the user approved for the proje
   assert.deepEqual([...new Set(trust)], [hooks.id(hooks.defs[0])]);
   const there = hookSet(loadHooks(home, copy), { home, projectDir: copy, approvals, trust });
   assert.deepEqual(there.defs.map(there.status), ["runs", "pending"]);
-  checkWorktree(project, copy, hooks);
+  assert.equal(otherInWorktree(project, copy, hooks), undefined);
   // git may write the script with other line ends there.
   for (const dir of [project, copy]) fs.writeFileSync(path.join(dir, "guard.mjs"), dir === copy ? "1\r\n2" : "1\n2");
   hooks.approve([hooks.id(hooks.defs[0])]);
-  checkWorktree(project, copy, hooks);
+  assert.equal(otherInWorktree(project, copy, hooks), undefined);
   const other = hookSet(loadHooks(home, copy), { home, projectDir: copy, approvals, trust: trustIn(project, copy, hooks, none).hooks });
   assert.equal(other.status(other.defs[0]), "runs");
   fs.writeFileSync(path.join(copy, "guard.mjs"), "2");
-  assert.throws(() => checkWorktree(project, copy, hooks), /a hook's script is not in the last commit/);
+  assert.equal(otherInWorktree(project, copy, hooks), "a hook's script");
   assert.deepEqual(trustIn(project, copy, hooks, none).hooks, [hooks.id(hooks.defs[0])], "what a worker made of it is not trusted");
 });
 
@@ -444,7 +522,7 @@ test("a worker whose worktree is in the folder of another PURE_HOME does not beg
   fs.writeFileSync(path.join(first.dir, "w-api.jsonl"), `${JSON.stringify({ type: "user", content: "x" })}\n`);
   const later = setup(t, cwd, { dir: first.dir, past: { started: ["api"], others: true } });
   later.tell("api", "more");
-  assert.match(await later.report(), /its worktree could not be made: .* is not in the folder that this pure has for worktrees/);
+  assert.match(await later.report(), /its worktree could not be used: .* is not in the folder that this pure has for worktrees/);
   assert.deepEqual(later.begun, []);
   assert.ok(fs.existsSync(path.join(first.whereIs("api"), "new.txt")));
 });
