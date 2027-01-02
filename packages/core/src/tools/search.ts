@@ -1,7 +1,9 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { startOf } from "../cut.js";
 import { ToolError, type Tool } from "../types.js";
 import { splitLines } from "./files.js";
 import { globMatcher } from "./glob-match.js";
+import { endsWithin } from "./time-limit.js";
 import { closingNote, count, describeSkips, IGNORED_DIRS, noSkips, relPath, walk } from "./util.js";
 
 /** `p`'s value, or undefined as soon as `signal` aborts (the read itself is left to finish). */
@@ -19,6 +21,12 @@ const GLOB_MAX = 500;
 const GREP_MAX = 200;
 const LINE_MAX = 300;
 const FILE_MAX = 1_000_000;
+/** So much is read before the pattern is looked for in it: a limit on the time costs about 0.2 ms, too much for every file. */
+const BATCH = { files: 50, chars: 1_000_000 };
+/** How long the pattern may take in a batch, in ms, before the file that it is at is left. A plain one takes a few. */
+const PATTERN_MS = 1_000;
+/** After so many files that were left, the search ends: the pattern is slow everywhere. */
+const SLOW_MAX = 3;
 /** Read once, when the module loads: the tool list must not change within a session. */
 const IGNORED = [...IGNORED_DIRS].join(", ");
 const INTERRUPTED = "interrupted, so the results are partial";
@@ -91,7 +99,39 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     let unreadable = 0;
     let cutLines = 0;
     let more = false;
-    outer: for await (const file of files) {
+    const slow: string[] = [];
+    let batch: { path: string; text: string }[] = [];
+    let chars = 0;
+    /** Look for the pattern in what was read; false when the search is over. */
+    const match = async (): Promise<boolean> => {
+      const at = batch.entries();
+      let path = "";
+      const look = () => {
+        for (const [, file] of at) {
+          path = file.path;
+          for (const [i, line] of splitLines(file.text).entries()) {
+            if (!re.test(line)) continue;
+            // One past the limit, so "stopped" is said only when there is more.
+            if (out.length >= GREP_MAX) {
+              more = true;
+              return;
+            }
+            const long = line.length > LINE_MAX;
+            if (long) cutLines++;
+            out.push(`${path}:${i + 1}: ${long ? `${startOf(line, LINE_MAX)}…` : line}`);
+          }
+        }
+      };
+      while (!endsWithin(PATTERN_MS, look)) {
+        slow.push(path);
+        await nextTurn(); // the program goes on, and hears a stop
+        if (slow.length >= SLOW_MAX || signal.aborted) return false;
+      }
+      batch = [];
+      chars = 0;
+      return !more;
+    };
+    for await (const file of files) {
       const r = relPath(exec, file);
       if (!wanted(r)) continue;
       let text: string | undefined;
@@ -114,22 +154,11 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
         continue;
       }
       // A BOM is not part of line 1: without this, "^foo" misses a file that starts with one.
-      const lines = splitLines(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-      for (let i = 0; i < lines.length; i++) {
-        if (!re.test(lines[i])) continue;
-        // One past the limit, so "stopped" is said only when there is more.
-        if (out.length >= GREP_MAX) {
-          more = true;
-          break outer;
-        }
-        let line = lines[i];
-        if (line.length > LINE_MAX) {
-          cutLines++;
-          line = `${startOf(line, LINE_MAX)}…`;
-        }
-        out.push(`${r}:${i + 1}: ${line}`);
-      }
+      batch.push({ path: r, text: text.charCodeAt(0) === 0xfeff ? text.slice(1) : text });
+      chars += text.length;
+      if ((batch.length >= BATCH.files || chars >= BATCH.chars) && !(await match())) break;
     }
+    if (batch.length && slow.length < SLOW_MAX && !more) await match();
     const skipped = [
       ...(binary ? [count(binary, "binary file")] : []),
       ...(large ? [`${count(large, "file")} over ${FILE_MAX.toLocaleString("en-US")} characters`] : []),
@@ -139,6 +168,10 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     const other = [
       ...(cutLines ? [`${count(cutLines, "line")} cut at ${LINE_MAX} characters`] : []),
       ...(more ? [`stopped at ${GREP_MAX} matches`] : []),
+      ...(slow.length
+        ? [`${count(slow.length, "file")} not searched to the end, the pattern took over ${PATTERN_MS / 1000} s there: ${slow.join(", ")}`]
+        : []),
+      ...(slow.length >= SLOW_MAX ? [`stopped after ${SLOW_MAX} such files`] : []),
       ...(signal.aborted ? [INTERRUPTED] : []),
     ];
     return (out.length ? out.join("\n") : "No matches.") + closingNote(skipped, other);

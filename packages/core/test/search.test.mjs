@@ -15,6 +15,45 @@ test("an interrupt ends glob and grep between the files of one folder", async ()
   }
 });
 
+/** grep over files that are made up: their names and texts. */
+const search = (texts, pattern, signal = new AbortController().signal) => {
+  const list = async () => Object.keys(texts).map((name) => ({ name, dir: false, symlink: false }));
+  const readFile = async (file) => texts[file.replace(/^.*[\\/]/, "")];
+  return grep.run(
+    { pattern },
+    { exec: { cwd: "/work", platform: "linux", list, readFile, resolve: async () => "/work", exists: async () => true }, signal },
+  );
+};
+// With the two, every way to split the letters is tried: twice as many with each letter.
+const ENDLESS = "(a+)+$";
+const HARD = `${"a".repeat(60)}b`;
+
+test("a file in which the pattern takes too long is left, and the others are searched", async () => {
+  const found = await search({ "a.txt": "aa", "hard.txt": `aaa\n${HARD}\naaaa`, "z.txt": "aaaaa" }, ENDLESS);
+  assert.equal(found, "a.txt:1: aa\nhard.txt:1: aaa\nz.txt:1: aaaaa\n[1 file not searched to the end, the pattern took over 1 s there: hard.txt]");
+});
+
+test("a pattern that takes too long in every file ends the search, and a stop is heard meanwhile", async () => {
+  const texts = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`${i}.txt`, HARD]));
+  assert.equal(
+    await search(texts, ENDLESS),
+    "No matches.\n[3 files not searched to the end, the pattern took over 1 s there: 0.txt, 1.txt, 2.txt; stopped after 3 such files]",
+  );
+  const stop = new AbortController();
+  setImmediate(() => stop.abort());
+  assert.match(await search(texts, ENDLESS, stop.signal), /1 file not searched to the end.*interrupted/s);
+});
+
+test("every line is found in its order, across many files and large ones", async () => {
+  const texts = Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`${i}.txt`, `${i % 60 ? "" : "x".repeat(900_000)}\nword ${i}`]));
+  assert.deepEqual(
+    (await search(texts, "^word")).split("\n"),
+    Object.keys(texts)
+      .sort()
+      .map((name) => `${name}:2: word ${name.slice(0, -4)}`),
+  );
+});
+
 test("a glob that is too long is an error that says so", async () => {
   const pattern = `{${"a,".repeat(200_000)}}`;
   await assert.rejects(
