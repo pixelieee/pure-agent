@@ -238,7 +238,7 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
-- Removing a provider no longer deletes the saved key of another one whose `keyEnv` is the first one's with `_BASE_URL` in place of `_API_KEY`.
+- Removing a provider no longer deletes the saved key of another one whose `keyEnv` is the first one's with `_BASE_URL` in place of `_API_KEY`, and says that it stays.
 - A key typed in `/provider` for a provider whose `keyEnv` ends in `_BASE_URL` (such as `RELAY_BASE_URL`) now moves to a
   `*_API_KEY` variable instead of being saved under `*_BASE_URL` and ignored at the next start; a key saved that way is removed. A new key for one
   provider no longer removes another provider's key saved under the `*_BASE_URL` beside it.

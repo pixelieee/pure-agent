@@ -65,7 +65,7 @@ describe("--rpc: removing a provider", () => {
       config: { providers: { x: own(), y: own({ keyEnv: "X_BASE_URL" }) } },
       credentials: { X_API_KEY: KEY, X_BASE_URL: "y-key" },
     });
-    assert.deepEqual((await remove("x")).kept, []);
+    assert.deepEqual((await remove("x")).kept, [{ name: "X_BASE_URL", reason: "shared" }]);
     assert.equal((await configured()).y, true);
     await c.close();
     assert.deepEqual(read("credentials.json"), { X_BASE_URL: "y-key" });
