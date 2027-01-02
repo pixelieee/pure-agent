@@ -14,6 +14,7 @@ Enter runs. Commands work in the TUI and in `--plain` mode. They are not availab
 | `/narrate [on \| off]` | Remind the model to say what it does while it works | Yes |
 | `/status` | Model, usage, cache hits and context | Yes |
 | `/tools` | List the tools the agent can use | Yes |
+| `/shells [stop <id>]` | List the commands that run in the [background](permissions-and-security.md#background-commands), or stop one | Yes |
 | `/skills [reload]` | List the [skills](skills.md), or look for them again | Yes |
 | `/memory [accept <n> \| drop <n> \| undo]` | Show the [memory](memory.md) files, their sizes, how to edit them, and what the model [suggests](memory.md#suggestions); accept or drop a suggestion; `undo` takes the last change back, yours or [the model's](memory.md#what-the-model-keeps) | Yes |
 | `/remember [--global] <text>` | Keep a fact or preference for later conversations in this project, or in all ([Memory](memory.md#remember)) | Yes |
@@ -140,7 +141,7 @@ says where the settings live.
 ## /tools
 
 One row per tool: its name, its permission (`read`, `write` or `exec`) and the first line of its
-description. The default tools are `read`, `write`, `edit`, `shell` and `agent` ([sub-agents](subagents.md)); `--tools` and the `core` [preset](configuration.md#presets) change the set (see
+description. The default tools are `read`, `write`, `edit`, `shell` with `shell_output` and `shell_stop`, and `agent` ([sub-agents](subagents.md)); `--tools` and the `core` [preset](configuration.md#presets) change the set (see
 [Configuration](configuration.md#flags)).
 
 ## /status

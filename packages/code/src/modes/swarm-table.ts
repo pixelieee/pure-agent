@@ -1,7 +1,9 @@
 // The table of a swarm's workers: what each did and what it used. Shown when a task ends, and by /swarm.
+import { duration } from "@pure-agent/tui";
 import { safe } from "../common/terminal-text.js";
 import { tokens } from "../config/providers.js";
 import type { WorkerInfo } from "../session/swarm-files.js";
+import { summarizeInput } from "./render.js";
 
 const count = (n: number): string => (n < 1000 ? String(n) : tokens(n));
 
@@ -10,6 +12,18 @@ export function waitsFor(w: WorkerInfo, workers: readonly WorkerInfo[]): string 
   const open = (w.after ?? []).filter((name) => workers.some((o) => o.name === name && o.state !== "done"));
   return `waits for ${open.join(", ") || "room"}`;
 }
+
+/** The workers that are busy or wait to start, each with what it does now. */
+export const workersNow = (all: readonly WorkerInfo[]): { name: string; doing: string }[] =>
+  all
+    .filter((x) => x.state === "working" || x.state === "queued")
+    .map((x) => {
+      if (x.state === "queued") return { name: x.name, doing: waitsFor(x, all) };
+      const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
+      const what = x.doing ? `${safe(x.doing)} ${summarizeInput(x.input, 40)}`.trim() : "thinking";
+      const time = duration(Date.now() - (x.since ?? x.began), false);
+      return { name: x.name, doing: `${what} · ${time} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
+    });
 
 /** The workers as a table: what each did and the tokens it took, then the total. */
 export function swarmTable(workers: readonly WorkerInfo[]): string[] {

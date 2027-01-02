@@ -17,8 +17,10 @@ import {
 import {
   addUsage,
   Agent,
+  BackgroundCommands,
   coreTools,
   emptyUsage,
+  joinBackgrounds,
   spentBy,
   toJSONL,
   usageOf,
@@ -111,6 +113,8 @@ export interface AgentSessionOptions {
   direct?: () => Tool[];
   /** What the next task's agent has otherwise than the one before, such as MCP tools once there are some. Asked before each. */
   renew?: (session: AgentSession) => Partial<AgentOptions> | undefined;
+  /** The background commands of the session, whose tools are among the agent's. Absent: a command ends with its call. */
+  commands?: BackgroundCommands;
   /** Makes the swarm for /swarm, --swarm and --rpc. Absent: the session has no swarm mode. */
   swarm?: SessionSwarm;
   /** The prompts come from another agent, not a person (a swarm's worker): "/skill:name" in one is plain text. */
@@ -135,6 +139,10 @@ export class AgentSession {
   notSaved: (text: string) => void = (text) => this.notify(text);
   /** Resolves once the input that came in during a save has been handled. The TUI sets its own, as its keys take longer. */
   inputRead: () => Promise<void> = inputTurn;
+  /** The commands that go on beside the agent's turns; those of the conversation before ended with it. */
+  readonly commands?: BackgroundCommands;
+  /** The conversation was opened from a log, and what that says of its background commands has not been looked at. */
+  private opened: boolean;
   private readonly swarmMode?: SwarmMode;
   private readonly worker: boolean;
   private readonly base: AgentSessionAgentOptions;
@@ -156,6 +164,8 @@ export class AgentSession {
   private readonly renew: AgentSessionOptions["renew"];
 
   constructor(o: AgentSessionOptions) {
+    this.commands = o.commands;
+    this.opened = o.resume !== undefined;
     this.env = o.env;
     this.direct = o.direct;
     this.renew = o.renew;
@@ -195,6 +205,7 @@ export class AgentSession {
     const agent = typeof o.agent === "function" ? o.agent(handle) : o.agent;
     this.base = {
       ...agent,
+      background: o.commands,
       // The window comes from the model lists, which may arrive after the agent is made: asked for at each request.
       compaction: agent.compaction === false ? false : { ...agent.compaction, contextWindow: () => this.modelInfo()?.contextWindow },
     };
@@ -230,7 +241,7 @@ export class AgentSession {
 
   /** The same without the save. Returns whether the hooks added something. */
   private async close(reason: string): Promise<boolean> {
-    await this.swarmMode?.close();
+    await Promise.all([this.swarmMode?.close(), this.commands?.close()]);
     const before = this.agent.log.length;
     await this.agent.end(reason);
     return this.agent.log.length > before;
@@ -262,7 +273,7 @@ export class AgentSession {
     this.declareDirect(true); // or it would put the plain tools back later
     const { swarm, tools } = this.swarmMode.start(this.agent.log, swarmFolder(this));
     const own = (this.base.tools ?? coreTools).filter((t) => !tools.some((x) => x.name === t.name));
-    this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: swarm });
+    this.agent = this.agent.continueWith({ tools: [...own, ...tools], background: this.commands ? joinBackgrounds(swarm, this.commands) : swarm });
     return swarm;
   }
 
@@ -284,12 +295,12 @@ export class AgentSession {
     if (!this.swarmMode?.swarm) return;
     await this.swarmMode.close();
     this.swarmMode.off();
-    this.agent = this.agent.continueWith({ tools: this.base.tools ?? coreTools, background: undefined });
+    this.agent = this.agent.continueWith({ tools: this.base.tools ?? coreTools, background: this.commands });
   }
 
-  /** What the next conversation's agent is made with: without the swarm, when there was one. */
-  private withoutSwarm(): Partial<AgentOptions> {
-    return this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {};
+  /** What the next conversation's agent is made with, as a fork has no background work: without the swarm, when there was one. */
+  private forNext(): Partial<AgentOptions> {
+    return { background: this.commands, ...(this.swarmMode?.leave() ? { tools: this.base.tools ?? coreTools } : {}) };
   }
 
   /** A run's events, with the conversation saved after its prompt and at each step. */
@@ -319,6 +330,10 @@ export class AgentSession {
     }
     this.learnWindow(this.stats().context);
     this.fitAgent();
+    // Also in a session that has no such commands: what the log says of one that runs is no longer so.
+    const cutOff = this.opened ? (this.commands ?? new BackgroundCommands()).cutOff(this.agent.log) : undefined;
+    this.opened = false;
+    if (cutOff) this.agent.notice(cutOff.content, cutOff.source);
     const news = this.swarmMode?.notice(this.agent.log);
     if (news) this.agent.notice(news, "swarm");
     const { agent } = this;
@@ -459,7 +474,8 @@ export class AgentSession {
   /** End the conversation and start a new one, kept as a new saved session. */
   async reset(): Promise<void> {
     await this.end("clear");
-    this.agent = this.agent.fork(this.withoutSwarm()); // a fresh agent: the skills listing and tool follow the current set
+    this.agent = this.agent.fork(this.forNext()); // a fresh agent: the skills listing and tool follow the current set
+    this.opened = false;
     // A saved conversation stays as it was and the new one gets its own id; one that wasn't saved still isn't.
     if (this.id) this.newSession();
   }
@@ -475,7 +491,8 @@ export class AgentSession {
     // When another pure went on from all of this, a hook's event is no reason for a copy.
     if (!again || !this.store.wentOn(meta.id, turns)) this.save();
     const log = other ?? load();
-    this.agent = this.agent.fork({ ...this.withoutSwarm(), log: (this.pendingReplay = log) });
+    this.agent = this.agent.fork({ ...this.forNext(), log: (this.pendingReplay = log) });
+    this.opened = true;
     [this.id, this.created] = [meta.id, meta.created];
     this.pendingName = null; // it was for the conversation before
   }

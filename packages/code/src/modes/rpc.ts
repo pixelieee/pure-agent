@@ -55,6 +55,7 @@ export async function runRpc(ctx: ModeContext, mcpWait: number): Promise<never> 
     ctx.current?.send({ type: "interrupt" });
     return false;
   };
+  ctx.commandChanged = (command) => emit({ type: "background_command", ...command });
   const json = jsonOutput();
   const out = {
     ...json,

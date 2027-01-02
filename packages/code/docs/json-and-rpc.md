@@ -201,6 +201,8 @@ same `req`. The events of a task, and its failure, do not.
 | `{"type":"open_worker","name":"parser"}` | `worker_opened` | Yes |
 | `{"type":"steer_worker","name":"parser","content":"..."}` | `worker` | Yes |
 | `{"type":"stop_worker","name":"parser"}` | `worker` | Yes |
+| `{"type":"background_commands"}` | `background_commands` | Yes |
+| `{"type":"stop_background_command","id":"sh-7k2m"}` | `background_command` | Yes |
 | `{"type":"reset"}` | `state`; none without a `req` | `busy` |
 | `{"type":"compact","focus":"the failing tests"}` | `compacted` | `busy` |
 | `{"type":"transcribe","provider":"openai","model":"gpt-transcribe","audio":{...}}` | `transcript` | Yes |
@@ -378,6 +380,10 @@ same `req`. The events of a task, and its failure, do not.
   `{"type":"worker_opened","name","events":[...]}` with events as `open` has them. Their `id`s are the worker's own, without the
   prefix that they have while it works. For a worker at work they go to what it saved last, and a call that still runs has no
   `tool_result`; the rest came as live events.
+- **`background_commands`, `stop_background_command`.** The [background commands](permissions-and-security.md#background-commands) of this
+  conversation that run or have ended, oldest first, and the end of one that runs. Both show a command with the fields of the
+  [`background_command`](#output) line. The reply to a stop comes when the command has ended, with what it started, and other messages
+  are read meanwhile; for one that has ended already it comes at once and says how. The agent is told that the user stopped it.
 - **`reset`.** Start a new conversation. With `--save`, or after a saved one, it is a new saved session, and the old one
   stays.
 - **`compact`.** Summarize the conversation and go on from the summary, as [`/compact`](slash-commands.md#compact) does; `focus`,
@@ -655,7 +661,7 @@ same `req`. The events of a task, and its failure, do not.
 
 ### Output
 
-Lines that no request asked for are the envelopes, errors, [`not_saved`](#events), and how the MCP servers are:
+Lines that no request asked for are the envelopes, errors, [`not_saved`](#events), the background commands, and how the MCP servers are:
 
 ```json
 {"type":"mcp_state","name":"docs","state":"connecting","tools":[]}
@@ -665,6 +671,17 @@ Lines that no request asked for are the envelopes, errors, [`not_saved`](#events
 
 There is one for each server right after `ready`, and one whenever its state, its tools or its error change. The fields are those
 of the server in [`mcp`](#requests), which has the rest.
+
+A `background_command` line comes when a command goes to the background and when it has ended, also between tasks:
+
+```json
+{"type":"background_command","id":"sh-7k2m","command":"npm test","description":"Run the tests","service":false,"startedAt":1798340000000,"file":"/home/me/.pure/command-output/3fa91c07/sh-7k2m.txt"}
+{"type":"background_command","id":"sh-7k2m","command":"npm test","description":"Run the tests","service":false,"startedAt":1798340000000,"endedAt":1798340085000,"exitCode":1,"file":"/home/me/.pure/command-output/3fa91c07/sh-7k2m.txt"}
+```
+
+`service` says that the command does not end by itself, as a development server. Times are in ms since 1970. `exitCode` is `null` for one
+that was stopped. `stoppedBy` is there then: `model`, `user`, `task` (the task or the conversation ended) or `limit` (its time was up).
+`file` has all of its output, and is absent when there is no file. A task goes on while such a command runs that is no service, so its `done` comes after them.
 
 Envelopes, as in `--json`, for every task; `{"type":"error","message":"...","retryable":false}` for a failed
 task (`retryable` as in `--json`; no `code`, as the process goes on) or a bad input line:

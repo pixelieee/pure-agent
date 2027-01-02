@@ -141,15 +141,17 @@ export class Command {
 
   info(): CommandInfo {
     const { id, command, description, service } = this.spec;
+    // Windows gives a killed process an exit code too, which says nothing of the command.
+    const stoppedBy = this.result?.killed ? this.stopping : undefined;
     return {
       id,
       command,
       ...(description ? { description } : {}),
       service,
       startedAt: this.startedAt,
-      ...(this.result ? { endedAt: this.endedAt, exitCode: this.result.exitCode } : {}),
+      ...(this.result ? { endedAt: this.endedAt, exitCode: stoppedBy ? null : this.result.exitCode } : {}),
       // It may have ended by itself just before it would have been killed.
-      ...(this.result?.killed && this.stopping ? { stoppedBy: this.stopping } : {}),
+      ...(stoppedBy ? { stoppedBy } : {}),
       ...(this.file ? { file: this.file.path } : {}),
     };
   }

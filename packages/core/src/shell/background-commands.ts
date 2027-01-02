@@ -156,6 +156,11 @@ export class BackgroundCommands implements Background {
 
   // --- Background ---
 
+  /** Whether a run has nothing to do but wait for one of them. */
+  get awaited(): boolean {
+    return this.waiting.size > 0;
+  }
+
   get active(): boolean {
     return this.background().some((c) => !c.ended && !c.spec.service);
   }

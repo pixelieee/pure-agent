@@ -22,7 +22,6 @@ import { parseLine } from "../../commands/parse.js";
 import { workerStep } from "../../commands/swarm.js";
 import { configureKey } from "../../config/configure-provider.js";
 import { credentialsFile, KEY_VARS } from "../../config/credentials.js";
-import { tokens } from "../../config/providers.js";
 import { apiHost } from "../../config/endpoint.js";
 import { pureHome, tilde } from "../../config/paths.js";
 import { userConfigFile } from "../../config/settings.js";
@@ -31,9 +30,9 @@ import { applyProviderSetup, useProvider } from "../../session/setup-provider.js
 import { type ModeContext, needsSetup } from "../context.js";
 import { describeError } from "../errors.js";
 import { printOutput } from "../print.js";
-import { summarizeInput } from "../render.js";
 import { c, safe } from "../../common/terminal-text.js";
-import { swarmTable, waitsFor } from "../swarm-table.js";
+import { besideNow, commandEnded } from "../beside.js";
+import { swarmTable } from "../swarm-table.js";
 import { runTask } from "../task.js";
 import { Interactive } from "./app.js";
 import { startScheme } from "./view-settings.js";
@@ -203,6 +202,8 @@ export async function runInteractive(ctx: ModeContext): Promise<never> {
     print: (...lines) => lines.forEach((l) => console.log(l)),
     note: (text, tone) => console.log(tone === "warning" ? c.yellow(text) : c.gray(text)),
   };
+  // Not at the prompt, where it would stand in the middle of what the user types: the model hears of it, and /shells has it.
+  ctx.commandChanged = (command) => void (ctx.current && command.endedAt !== undefined && lineOut.note(commandEnded(command)));
   for (;;) {
     let line: string;
     console.log();
@@ -368,21 +369,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
       lastAside: () => session.side.last,
       startSwarm: () => void session.startSwarm(),
       workerStep: (arg) => workerStep(arg, session.swarm?.list() ?? []) !== undefined,
-      swarm: () => {
-        const { swarm } = session;
-        if (!swarm) return undefined;
-        const all = swarm.list();
-        const workers = all
-          .filter((x) => x.state === "working" || x.state === "queued")
-          .map((x) => {
-            if (x.state === "queued") return { name: x.name, doing: waitsFor(x, all) };
-            const used = x.usage.inputTokens + x.usage.cacheWriteTokens + x.usage.outputTokens;
-            const what = x.doing ? `${safe(x.doing)} ${summarizeInput(x.input, 40)}`.trim() : "thinking";
-            const time = duration(Date.now() - (x.since ?? x.began), false);
-            return { name: x.name, doing: `${what} · ${time} · ${x.turns} turn${x.turns === 1 ? "" : "s"} · ${tokens(used)} tokens` };
-          });
-        return { workers, waiting: swarm.awaited.length > 0 };
-      },
+      beside: () => besideNow(session),
       sessions: () => ({
         list: session.store.list().map((m) => ({ id: m.id, updated: m.updated, firstPrompt: m.title, turns: m.turns, model: m.model })),
         current: session.id ?? undefined,
@@ -430,6 +417,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   );
   ctx.approve = (call, tool, _signal, opts) => ui.gate(tool.permission, call, opts?.ask, opts?.from, opts?.asksInPlan);
   ctx.swarmNote = (text) => ui.inform([safe(text)]);
+  ctx.commandChanged = (command) => void (command.endedAt !== undefined && ui.inform([commandEnded(command)]));
   ctx.forgetTools = (prefix) => ui.forgetTools(prefix);
   ctx.askUser = () => "client";
   // Save notices go to the transcript while the TUI is up, and back to stderr once it is gone.
@@ -440,6 +428,7 @@ async function runTui(ctx: ModeContext, firstRun = false, header?: (columns: num
   if (!problem) void session.models();
   await ui.start();
   session.notify = toStderr;
+  ctx.commandChanged = () => {};
   ctx.swarmNote = (text) => toStderr(safe(text)); // a worker that stops now may give back what the user wrote to it
   // Quit in the middle of a task: it was interrupted, and is saved when it ends. Not for ever: a tool may ignore it.
   const ending = ctx.current?.result.catch(() => {});

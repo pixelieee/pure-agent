@@ -228,9 +228,9 @@ describe("cli interactive", () => {
 
   test("/swarm: the workers under the status, their name on an approval, a message sent at once while the agent waits", async () => {
     let started = 0;
-    const state = { workers: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }], waiting: false };
+    const state = { rows: [{ name: "csv", doing: "read a.js · 2 turns · 1.0k tokens" }] };
     const workerStep = (arg) => arg === "stop csv";
-    const t = setup({ swarm: { startSwarm: () => void started++, swarm: () => (started ? state : undefined), workerStep } });
+    const t = setup({ swarm: { startSwarm: () => void started++, beside: () => (started ? state : undefined), workerStep } });
     await t.type("/swarm fix it\r");
     assert.deepEqual([started, t.tasks], [1, ["fix it"]]);
     const run = t.runs[0];
@@ -240,20 +240,24 @@ describe("cli interactive", () => {
     // The worker was stopped: its question goes, unanswered.
     run.pushAs({ ...ask, event: { type: "approval", id: "csv:t1", allow: false } });
     assert.doesNotMatch(await t.screen(), /Run this command/);
-    state.waiting = true;
+    state.waiting = "workers";
     await t.type("also the docs\r");
     await t.type("\r"); // the agent takes it at once: the workers are not stopped for it
     assert.deepEqual(run.sent, [{ type: "steer", content: "also the docs" }]);
-    assert.match(await t.screen(), /Waiting for workers[\s\S]*↳ goes to the agent now: also the docs[\s\S]*enter send now · esc stop the swarm/);
+    assert.match(await t.screen(), /Waiting for workers[\s\S]*↳ goes to the agent now: also the docs[\s\S]*enter send now · esc stop all/);
     t.ui.inform(['It has not read your message: "one\ntwo\nthree"']);
     assert.match(await t.screen(), /message: "one *\n *two *\n *three" *\n/, "each line of it has a row of its own");
+    state.waiting = "background commands";
     t.ui.inform(["worker  turns", "csv         2"]);
-    assert.match(await t.screen(), /worker +turns\n.*csv +2/);
+    assert.match(await t.screen(), /worker +turns\n.*csv +2[\s\S]*Waiting for background commands/);
     await t.type("/swarm more\r");
     assert.match(await t.screen(), /\/swarm waits for the task to finish/);
     await t.type("/swarm stop csv\r");
     assert.match(await t.screen(), /ran \/swarm stop csv/, "stepping in with one worker does not wait");
+    Object.assign(state, { waiting: undefined, rows: [{ name: "sh-ab12", doing: "npm run dev · service" }] });
     run.end();
+    await t.ui.inputRead();
+    assert.match(await t.screen(), /↳ sh-ab12: npm run dev · service\n─/, "a service goes on after the task");
   });
 
   test("keys typed as a question comes up do not answer it, nor does the rest of an answer to one that went away", async (t0) => {

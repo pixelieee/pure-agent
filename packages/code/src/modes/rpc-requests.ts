@@ -1,7 +1,7 @@
 // The requests of `pure --rpc` that ask about the session or change it: its state, models, saved sessions, provider,
 // and side questions. Each gets one reply. The requests about the settings are in rpc-settings.ts, those about one
 // provider in rpc-providers.ts, those about instruction files, skills, hooks and MCP servers in rpc-extensions.ts,
-// those about agents in rpc-agents.ts, those about a swarm's workers in rpc-workers.ts, and
+// those about agents in rpc-agents.ts, those about a swarm's workers in rpc-workers.ts, about background commands in rpc-commands.ts, and
 // speech to text in rpc-audio.ts.
 // The lines that drive a task (prompt, steer, approve, answer, interrupt) are in rpc.ts. A client writes these lines, so
 // every field is checked here.
@@ -30,6 +30,7 @@ import { providerRequests } from "./rpc-providers.js";
 import { searchRequest } from "./rpc-search.js";
 import { SETTINGS_REQUESTS } from "./rpc-settings.js";
 import { WORKER_REQUESTS } from "./rpc-workers.js";
+import { COMMAND_REQUESTS } from "./rpc-commands.js";
 
 /** The "model" of a line, if it has one. */
 function modelId(msg: RpcMessage): string | undefined {
@@ -145,6 +146,7 @@ const REQUESTS: Record<string, RpcRequest> = {
   ...AUDIO_REQUESTS,
   ...AGENT_REQUESTS,
   ...WORKER_REQUESTS,
+  ...COMMAND_REQUESTS,
   state: { run: stateOf },
 
   // For this process only: the user's settings keep their defaults. A mode decides about the calls that wait for an answer

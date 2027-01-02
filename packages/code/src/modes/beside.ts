@@ -1,0 +1,53 @@
+// What goes on beside the agent's turns, as the terminal shows it: a swarm's workers and background commands.
+import type { CommandInfo } from "@pure-agent/core";
+import { duration } from "@pure-agent/tui";
+import { safe } from "../common/terminal-text.js";
+import type { AgentSession } from "../session/agent-session.js";
+import { workersNow } from "./swarm-table.js";
+
+/** The rows under the status line, and what the agent waits for when it has nothing else to do. */
+export interface Beside {
+  rows: { name: string; doing: string }[];
+  waiting?: "workers" | "background commands";
+}
+
+/** What a command is for, in one line: the model's words for it, or the command itself. */
+const purpose = (c: CommandInfo): string =>
+  safe(c.description || c.command)
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** How a command ended; undefined while it runs. */
+function endOf(c: CommandInfo): string | undefined {
+  if (c.endedAt === undefined) return undefined;
+  if (c.stoppedBy === "limit") return "stopped at its time limit";
+  if (c.stoppedBy) return "stopped";
+  return c.exitCode === null ? "ended without an exit code" : `exit code ${c.exitCode}`;
+}
+
+/** A command's state and time: "running · 2m 3s", "exit code 1 · 12s". */
+export function commandState(c: CommandInfo): string {
+  const time = duration((c.endedAt ?? Date.now()) - c.startedAt, false);
+  return `${endOf(c) ?? (c.service ? "service, running" : "running")} · ${time}`;
+}
+
+/** The line for the user when a command of the background has ended. */
+export const commandEnded = (c: CommandInfo): string => `background command ${c.id}: ${commandState(c)} · ${purpose(c)}`;
+
+/** The commands as a table, oldest first. */
+export function commandTable(commands: readonly CommandInfo[]): string[] {
+  const states = commands.map(commandState);
+  const width = Math.max(0, ...states.map((s) => s.length));
+  return commands.map((c, i) => `${c.id}  ${states[i]!.padEnd(width)}  ${purpose(c)}`);
+}
+
+/** What is beside the agent now; undefined when nothing is. A service has no time: it is shown between tasks too, where nothing counts on. */
+export function besideNow({ swarm, commands }: Pick<AgentSession, "swarm" | "commands">): Beside | undefined {
+  const running = commands?.list().filter((c) => c.endedAt === undefined) ?? [];
+  const rows = [
+    ...(swarm ? workersNow(swarm.list()) : []),
+    ...running.map((c) => ({ name: c.id, doing: `${purpose(c)} · ${c.service ? "service" : duration(Date.now() - c.startedAt, false)}` })),
+  ];
+  if (!rows.length) return undefined;
+  return { rows, ...(swarm?.awaited.length ? { waiting: "workers" } : commands?.awaited ? { waiting: "background commands" } : {}) };
+}

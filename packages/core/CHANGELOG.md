@@ -9,7 +9,7 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 ### Added
 
 - `BackgroundCommands`: shell tools whose commands may go on beside the agent's turns. The model is told when one ends, and a
-  command that takes longer than its call waits goes on instead of being killed. Pure Code does not use it yet.
+  command that takes longer than its call waits goes on instead of being killed.
 - `foregroundTools()`: the same tools for a sub-agent or a fork, which has no background commands.
 - `joinBackgrounds()`: several kinds of background work as one.
 - `Background.remind()`, which may be left out: what the model is told after a compaction about the work that is going on.

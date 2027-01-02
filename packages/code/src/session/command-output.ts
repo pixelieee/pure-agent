@@ -1,0 +1,47 @@
+// Where the background commands of a session write what they print: ~/.pure/command-output/, a folder for each
+// conversation. What is older than a week is removed.
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+/** The files that commands write; nothing else in there is touched. */
+const OUTPUT = /^sh-[0-9a-z]{4}\.txt$/;
+
+/** Remove the output files in `root` that nothing was written to for `keptMs`, and the folders that are empty then. Never throws. */
+export async function pruneCommandOutput(root: string, keptMs = KEPT_MS): Promise<void> {
+  const before = Date.now() - keptMs;
+  /** What is in a folder; nothing when it is a link, or not there. */
+  const entries = async (dir: string): Promise<fs.Dirent[]> => {
+    if (!(await fs.promises.lstat(dir)).isDirectory()) return [];
+    return fs.promises.readdir(dir, { withFileTypes: true });
+  };
+  for (const folder of await entries(root).catch(() => [])) {
+    if (!folder.isDirectory()) continue;
+    const dir = path.join(root, folder.name);
+    for (const e of await entries(dir).catch(() => [])) {
+      if (!e.isFile() || !OUTPUT.test(e.name)) continue;
+      const file = path.join(dir, e.name);
+      try {
+        if ((await fs.promises.lstat(file)).mtimeMs < before) await fs.promises.unlink(file);
+      } catch {
+        // Gone already, or in use: a later session tries again.
+      }
+    }
+    await fs.promises.rmdir(dir).catch(() => {}); // not empty: it stays
+  }
+}
+
+/**
+ * The folder for the next command's output, for BackgroundCommands: that of the conversation `id()`, or one of this
+ * process's own while it has none. Old output is removed when the first command asks.
+ */
+export function commandOutput(root: string, id: () => string | null): () => string {
+  const own = `unsaved-${randomBytes(6).toString("hex")}`;
+  let pruned = false;
+  return () => {
+    if (!pruned) void pruneCommandOutput(root);
+    pruned = true;
+    return path.join(root, id() ?? own);
+  };
+}

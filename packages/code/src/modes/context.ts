@@ -1,7 +1,7 @@
 // What every mode works with: the session, the settings it was started with, the running task, and how a
 // write/exec call that --allow doesn't cover is decided. main.ts builds one; the modes read and update it.
 import type { Env } from "@pure-agent/ai";
-import type { AskUser, Permission, Run, Tool, ToolCall } from "@pure-agent/core";
+import type { CommandInfo, AskUser, Permission, Run, Tool, ToolCall } from "@pure-agent/core";
 import type { CliOptions } from "../cli/args.js";
 import type { PureConfig } from "../config/settings.js";
 import type { AgentSession } from "../session/agent-session.js";
@@ -64,6 +64,8 @@ export interface ModeContext {
   askUser: AskUser;
   /** Tells the user that a swarm worker ended; the TUI shows it, the other modes print the worker's events. */
   swarmNote: (text: string) => void;
+  /** Called when a command goes to the background, and when it has ended. */
+  commandChanged: (command: CommandInfo) => void;
   /** Human-readable output for the plain modes. */
   renderer: PrettyRenderer;
   /** The plain line prompt, made on first use. */
