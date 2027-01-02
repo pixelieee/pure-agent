@@ -75,20 +75,30 @@ async function asCheckedOut(dir: string, file: string): Promise<boolean> {
   }
 }
 
+/** How git's history tells of a step that moves HEAD to another commit. */
+const MOVES = /^(?:reset|checkout|$)/;
+/**
+ * And of one that leaves no commit out: a commit, also an amended one, and the later steps of a rebase, "rebase (pick): …". That of a
+ * pull is "pull --rebase <what was typed> (pick): …".
+ */
+const GOES_ON = /^commit\b|\((?!start\))[a-z]+\): /;
+
 /** The commits that the worktree's HEAD was moved away from, and that no branch or tag has. An amended one went on in another. */
 async function leftBehind(dir: string, project: string, base?: string): Promise<string[]> {
   const moves = lines(await gitIn(dir, ["log", "-g", "--format=%H %T %gs", "HEAD"])).map((l) => /^(\S+) (\S+) ?(.*)/.exec(l)!.slice(1));
   // Several commits that were made into one: the state that they led to is among the later commits.
   const states = new Set(base ? lines(await gitIn(dir, ["log", "--format=%T", `${base}..HEAD`])) : []);
-  /** The commits that HEAD was at before the moves of this kind. */
-  const before = (kind: RegExp) => [
-    ...new Set(moves.flatMap(([, , how], i) => (moves[i + 1] && kind.test(how!) && !states.has(moves[i + 1]![1]!) ? [moves[i + 1]![0]!] : []))),
+  /** The commits that HEAD was at before the steps of this kind. */
+  const before = (kind: (how: string) => boolean) => [
+    ...new Set(moves.flatMap(([, , how], i) => (moves[i + 1] && kind(how!) && !states.has(moves[i + 1]![1]!) ? [moves[i + 1]![0]!] : []))),
   ];
   const known = ["--not", await head(project), "--branches", "--tags", "--remotes"];
-  const tips = before(/^(?:reset|checkout|$)/);
-  const left = tips.length ? lines(await gitIn(dir, ["rev-list", ...tips, ...known, "HEAD"])) : [];
-  // A rebase leaves out commits, or makes new ones with the same change. That of a pull is "pull --rebase <what was typed> (start): checkout …".
-  for (const tip of before(/\(start\): checkout /))
+  const unknownTo = async (tips: string[]) => (tips.length ? lines(await gitIn(dir, ["rev-list", ...tips, ...known, "HEAD"])) : []);
+  const left = await unknownTo(before((how) => MOVES.test(how)));
+  // Any other step may leave out commits, or make new ones with the same change, as a rebase does where it starts.
+  const others = before((how) => !MOVES.test(how) && !GOES_ON.test(how));
+  const gone = new Set(await unknownTo(others));
+  for (const tip of others.filter((commit) => gone.has(commit)))
     left.push(...lines(await gitIn(dir, ["rev-list", "--cherry-pick", "--right-only", `HEAD...${tip}`, ...known])));
   return [...new Set(left)];
 }
