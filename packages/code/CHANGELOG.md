@@ -135,6 +135,8 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Changed
 
+- What swarm workers report is given to the model before a message of yours that waits with it, and no longer after it.
+- Where the output of a shell command is shown as it comes, the line that says that a background process is still running is there too.
 - When a custom provider's `keyEnv` is missing from the environment but present in `credentials.json` under a name that is
   not read at start, the missing-key error says so, and that saving the key again in `/provider` moves it to a name that is:
   one like `RELAY_API_KEY`, in capitals.
