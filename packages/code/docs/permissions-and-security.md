@@ -181,12 +181,14 @@ runs in the background or goes on after the task; a command that you have allowe
   10 seconds at most, and the model gets that output.
 - When you write to the running task, a command that it waits for goes to the background after 3 seconds, so that the model reads your
   message soon.
+- Ctrl+B sends a command that the task waits for to the background at once. The keys under the input name it once the command has run for 3
+  seconds.
 - `/shells` lists them, and `/shells stop <id>` stops one. Esc or Ctrl+C stops the task and all of them, services too. Enter
   twice, which stops the task for your message, leaves them running. They also stop at the end of the
   conversation (`/new`, `/resume`) or of pure.
 - One that is no service is stopped after an hour, or the shorter time that the model gives it. Once a client of `--rpc` has closed its input,
   each has two minutes left, and one that starts later has two minutes as well.
-- When a command goes to the background although the model did not ask for it, as its time is up or you have written to the task, the later calls of the same turn that
+- When a command goes to the background although the model did not ask for it, as its time is up, you have written to the task or you have pressed Ctrl+B, the later calls of the same turn that
   change files, run commands or write to a worker do not run: they were written for after it. The model is told so. You may have been asked about
   them before, and are asked again when the model makes such a call once more.
 - When pure is killed, or the computer loses power, nobody stops them: one may still be running. You and the model are told which, with the

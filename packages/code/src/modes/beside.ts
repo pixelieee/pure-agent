@@ -45,6 +45,13 @@ export function commandTable(commands: readonly CommandInfo[]): string[] {
   return commands.map((c, i) => `${c.id}  ${states[i]!.padEnd(width)}  ${purpose(c)}`);
 }
 
+/** So long a command runs before the key that moves it is shown: most end sooner, and the hint would flicker. */
+const HINT_MS = 3_000;
+
+/** Whether a call has waited for its command for a while, which the user may move to the background. */
+export const waitsForCommand = ({ commands }: Pick<AgentSession, "commands">): boolean =>
+  commands?.waited().some((c) => Date.now() - c.startedAt >= HINT_MS) ?? false;
+
 /** What is beside the agent now; undefined when nothing is. A service has no time: it is shown between tasks too, where nothing counts on. */
 export function besideNow({ swarm, commands }: Pick<AgentSession, "swarm" | "commands">): Beside | undefined {
   const running = commands?.list().filter((c) => c.endedAt === undefined) ?? [];

@@ -11,6 +11,7 @@ session. Key bindings cannot be changed yet.
 | Enter twice | Send | Interrupt and send: the second Enter, on the empty input, stops the task and sends at once what still waits. Commands in the background go on. When the task has the message already, it does nothing |
 | Ctrl+Enter | Send | Queue the message: it is sent as the next task, after this one |
 | Esc | Twice on a non-empty input: clear it | Stop the task. What you typed stays; Enter then sends it as the next task |
+| Ctrl+B | Move the cursor one character left | Move the shell command that the task waits for to the [background](permissions-and-security.md#background-commands): the model goes on, and is told when the command ends. With no such command: move the cursor |
 | Ctrl+C | Clear the input; on an empty input, twice within 2 s: quit | Stop the task |
 | Ctrl+D | On an empty input: quit | On an empty input: quit |
 | Up | On an empty input: the previous prompt | On an empty input: take the last queued message back to edit |

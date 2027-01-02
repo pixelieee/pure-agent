@@ -148,6 +148,11 @@ export class BackgroundCommands implements Background {
     clearTimeout(timer);
   }
 
+  /** The commands that calls are waiting for, which moveAll() would move. */
+  waited(): CommandInfo[] {
+    return this.waitedFor().map((c) => c.info());
+  }
+
   /**
    * The user's wish that the agent goes on now: the commands that calls are waiting for go on in the background, and a look
    * that waits is answered. Returns how many commands were moved.

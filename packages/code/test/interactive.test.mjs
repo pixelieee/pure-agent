@@ -724,6 +724,23 @@ describe("cli interactive", () => {
     await commands.close();
   });
 
+  test("ctrl+b moves the command that the task waits for; at other times it moves the cursor", async () => {
+    let waited = true;
+    let moved = 0;
+    const t = setup({ hostOver: { waitsForCommand: () => waited, moveCommands: () => waited && (moved++, (waited = false), true) } });
+    await t.type("ac\x02b"); // no task runs
+    assert.match(await t.screen(), /❯ abc/);
+    assert.equal(moved, 0);
+    await t.type("\r");
+    assert.match(await t.screen(), /ctrl\+b to the background/);
+    await t.type("xz\x02");
+    assert.equal(moved, 1);
+    assert.doesNotMatch(await t.screen(), /to the background/);
+    await t.type("\x02y");
+    assert.match(await t.screen(), /❯ xyz/, "the first one left the cursor where it was");
+    t.runs[0].end();
+  });
+
   test("a message that a hook refuses for the running task no longer waits, and the refusal shows", async () => {
     const t = setup();
     const refused = { type: "hook", event: "UserPromptSubmit", name: "guard", id: "prompt:1", steer: true, block: "looks like a secret" };
