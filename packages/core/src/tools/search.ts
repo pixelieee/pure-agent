@@ -1,11 +1,14 @@
+import { setImmediate as soon } from "node:timers/promises";
 import { startOf } from "../cut.js";
 import { ToolError, type Tool } from "../types.js";
 import { splitLines } from "./files.js";
 import { globMatcher } from "./glob-match.js";
+import { within } from "./time-limit.js";
 import { closingNote, count, describeSkips, IGNORED_DIRS, noSkips, relPath, walk } from "./util.js";
 
 /** `p`'s value, or undefined as soon as `signal` aborts (the read itself is left to finish). */
 function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  p.catch(() => {}); // one that fails after the stop is of no interest any more
   if (signal.aborted) return Promise.resolve(undefined);
   let onAbort!: () => void;
   const aborted = new Promise<undefined>((resolve) => {
@@ -15,10 +18,35 @@ function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | undefi
   return Promise.race([p, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
 
+/** Let the program go on: timers, keys and a stop have their turn. Node looks at them only after the first one of these. */
+async function nextTurn(): Promise<void> {
+  await soon();
+  await soon();
+}
+
 const GLOB_MAX = 500;
 const GREP_MAX = 200;
 const LINE_MAX = 300;
 const FILE_MAX = 1_000_000;
+/** So much is read before the pattern is looked for in it: a limit on the time costs about 0.2 ms, too much for every file. */
+const BATCH = { files: 50, chars: 1_000_000 };
+/** How long the program stands still for a batch at most, in ms; a plain pattern takes a few. After that each file is searched alone. */
+const BATCH_MS = 100;
+/** How long it may take in one file, in ms, before that is left. */
+const PATTERN_MS = 1_000;
+/** After so many files that were left, the search ends: the pattern is slow everywhere. */
+const SLOW_MAX = 3;
+/** A file that was read, by its path as it is shown. */
+interface Text {
+  path: string;
+  text: string;
+}
+/** What a search of some files gives: the lines, how many of them were cut, and whether there were more. */
+interface Found {
+  lines: string[];
+  cut: number;
+  more: boolean;
+}
 /** Read once, when the module loads: the tool list must not change within a session. */
 const IGNORED = [...IGNORED_DIRS].join(", ");
 const INTERRUPTED = "interrupted, so the results are partial";
@@ -91,7 +119,50 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     let unreadable = 0;
     let cutLines = 0;
     let more = false;
-    outer: for await (const file of files) {
+    const slow: string[] = [];
+    let batch: Text[] = [];
+    let chars = 0;
+    /** The lines with the pattern in some files, as many as there is room for. */
+    const look = (texts: readonly Text[]): Found => {
+      const lines: string[] = [];
+      let cut = 0;
+      for (const { path, text } of texts)
+        for (const [i, line] of splitLines(text).entries()) {
+          if (!re.test(line)) continue;
+          // One past the limit, so "stopped" is said only when there is more.
+          if (out.length + lines.length >= GREP_MAX) return { lines, cut, more: true };
+          const long = line.length > LINE_MAX;
+          if (long) cut++;
+          lines.push(`${path}:${i + 1}: ${long ? `${startOf(line, LINE_MAX)}…` : line}`);
+        }
+      return { lines, cut, more: false };
+    };
+    const take = (found: Found) => {
+      out.push(...found.lines);
+      cutLines += found.cut;
+      more = found.more;
+    };
+    /** Look for the pattern in what was read; false when the search is over. */
+    const match = async (): Promise<boolean> => {
+      const texts = batch;
+      batch = [];
+      chars = 0;
+      const all = within(BATCH_MS, () => look(texts));
+      if (all) {
+        take(all.value);
+        return !more;
+      }
+      for (const one of texts) {
+        await nextTurn();
+        if (signal.aborted) return false;
+        const its = within(PATTERN_MS, () => look([one]));
+        if (its) take(its.value);
+        else slow.push(one.path);
+        if (more || slow.length >= SLOW_MAX) return false;
+      }
+      return true;
+    };
+    for await (const file of files) {
       const r = relPath(exec, file);
       if (!wanted(r)) continue;
       let text: string | undefined;
@@ -114,22 +185,11 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
         continue;
       }
       // A BOM is not part of line 1: without this, "^foo" misses a file that starts with one.
-      const lines = splitLines(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-      for (let i = 0; i < lines.length; i++) {
-        if (!re.test(lines[i])) continue;
-        // One past the limit, so "stopped" is said only when there is more.
-        if (out.length >= GREP_MAX) {
-          more = true;
-          break outer;
-        }
-        let line = lines[i];
-        if (line.length > LINE_MAX) {
-          cutLines++;
-          line = `${startOf(line, LINE_MAX)}…`;
-        }
-        out.push(`${r}:${i + 1}: ${line}`);
-      }
+      batch.push({ path: r, text: text.charCodeAt(0) === 0xfeff ? text.slice(1) : text });
+      chars += text.length;
+      if ((batch.length >= BATCH.files || chars >= BATCH.chars) && !(await match())) break;
     }
+    if (batch.length) await match();
     const skipped = [
       ...(binary ? [count(binary, "binary file")] : []),
       ...(large ? [`${count(large, "file")} over ${FILE_MAX.toLocaleString("en-US")} characters`] : []),
@@ -139,6 +199,8 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
     const other = [
       ...(cutLines ? [`${count(cutLines, "line")} cut at ${LINE_MAX} characters`] : []),
       ...(more ? [`stopped at ${GREP_MAX} matches`] : []),
+      ...(slow.length ? [`${count(slow.length, "file")} not searched, the pattern took over ${PATTERN_MS / 1000} s there: ${slow.join(", ")}`] : []),
+      ...(slow.length >= SLOW_MAX ? [`stopped after ${SLOW_MAX} such files`] : []),
       ...(signal.aborted ? [INTERRUPTED] : []),
     ];
     return (out.length ? out.join("\n") : "No matches.") + closingNote(skipped, other);

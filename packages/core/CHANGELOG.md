@@ -95,6 +95,8 @@ All notable changes to `@pure-agent/core` are recorded here. The format follows
 
 ### Fixed
 
+- A `grep` pattern that takes very long no longer holds up the program until it is done: after a second the file is left, the
+  others are searched, and the result names it. After three such files the search ends.
 - With an output schema, an answer without calls that ends at the context window is compacted before the next request.
 - A `steer` that comes in the last turn that `maxTurns` allows is not taken, as nothing would answer it. It was logged as if it were.
 - Two agents in different processes that `edit` one file at the same time no longer write over each other's change: the second
