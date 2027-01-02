@@ -1,4 +1,4 @@
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as soon } from "node:timers/promises";
 import { startOf } from "../cut.js";
 import { ToolError, type Tool } from "../types.js";
 import { splitLines } from "./files.js";
@@ -18,13 +18,21 @@ function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | undefi
   return Promise.race([p, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
 
+/** Let the program go on: timers, keys and a stop have their turn. Node looks at them only after the first one of these. */
+async function nextTurn(): Promise<void> {
+  await soon();
+  await soon();
+}
+
 const GLOB_MAX = 500;
 const GREP_MAX = 200;
 const LINE_MAX = 300;
 const FILE_MAX = 1_000_000;
 /** So much is read before the pattern is looked for in it: a limit on the time costs about 0.2 ms, too much for every file. */
 const BATCH = { files: 50, chars: 1_000_000 };
-/** How long the program may stand still for the pattern, in ms. A file that takes longer is left; a plain pattern takes a few for a batch. */
+/** How long the program stands still for a batch at most, in ms; a plain pattern takes a few. The file it is at then is searched alone. */
+const BATCH_MS = 100;
+/** How long it may take in one file, in ms, before that is left. */
 const PATTERN_MS = 1_000;
 /** After so many files that were left, the search ends: the pattern is slow everywhere. */
 const SLOW_MAX = 3;
@@ -113,8 +121,8 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
       const next = () => {
         done = { files: done.files + 1, found: out.length, cut: cutLines };
       };
-      const look = () => {
-        for (; done.files < texts.length; next()) {
+      const look = (end: number) => {
+        for (; done.files < end; next()) {
           const { path, text } = texts[done.files]!;
           for (const [i, line] of splitLines(text).entries()) {
             if (!re.test(line)) continue;
@@ -129,17 +137,19 @@ export const grep: Tool<{ pattern: string; path?: string; glob?: string; ignore_
           }
         }
       };
-      for (let from = 0; !endsWithin(PATTERN_MS, look); from = done.files) {
-        if (done.files > from) {
-          // The time went to the files before it too, so it begins again with all of the time for itself.
-          out.length = done.found;
-          cutLines = done.cut;
-        } else {
-          slow.push(texts[done.files]!.path);
+      while (!endsWithin(BATCH_MS, () => look(texts.length))) {
+        // The file it is at begins again, with a time of its own.
+        out.length = done.found;
+        cutLines = done.cut;
+        await nextTurn();
+        if (signal.aborted) return false;
+        const { files } = done;
+        if (!endsWithin(PATTERN_MS, () => look(files + 1))) {
+          slow.push(texts[files]!.path);
           next();
         }
-        await nextTurn(); // the program goes on, and hears a stop
-        if (slow.length >= SLOW_MAX || signal.aborted) return false;
+        await nextTurn();
+        if (more || slow.length >= SLOW_MAX || signal.aborted) return false;
       }
       return !more;
     };

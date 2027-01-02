@@ -1,6 +1,8 @@
 // The glob and grep tools (tools/search.ts) in a folder that keeps them busy.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { glob, grep, ToolError } from "@pure-agent/core";
 
 test("an interrupt ends glob and grep between the files of one folder", async () => {
@@ -16,9 +18,14 @@ test("an interrupt ends glob and grep between the files of one folder", async ()
 });
 
 /** grep over files that are made up: their names and texts. */
-const search = (texts, pattern, signal = new AbortController().signal) => {
+/** `read`: done for each file before its text is there. */
+const search = (texts, pattern, signal = new AbortController().signal, read = async () => {}) => {
   const list = async () => Object.keys(texts).map((name) => ({ name, dir: false, symlink: false }));
-  const readFile = async (file) => texts[file.replace(/^.*[\\/]/, "")];
+  const readFile = async (file) => {
+    const name = file.replace(/^.*[\\/]/, "");
+    await read(name);
+    return texts[name];
+  };
   return grep.run(
     { pattern },
     { exec: { cwd: "/work", platform: "linux", list, readFile, resolve: async () => "/work", exists: async () => true }, signal },
@@ -33,7 +40,7 @@ test("a file in which the pattern takes too long is left, and the others are sea
   assert.equal(found, "a.txt:1: aa\nhard.txt:1: aaa\nz.txt:1: aaaaa\n[1 file not searched to the end, the pattern took over 1 s there: hard.txt]");
 });
 
-test("a pattern that takes too long in every file ends the search, and a stop is heard meanwhile", async () => {
+test("a pattern that takes too long in every file ends the search", async () => {
   const texts = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`${i}.txt`, HARD]));
   assert.equal(
     await search(texts, ENDLESS),
@@ -44,8 +51,13 @@ test("a pattern that takes too long in every file ends the search, and a stop is
 test("a stop that comes while a full batch is searched ends the search, with every line once", async () => {
   const texts = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${String(i).padStart(3, "0")}.txt`, i === 20 ? HARD : "aa"]));
   const stop = new AbortController();
-  setTimeout(() => stop.abort(), 200);
-  const found = (await search(texts, ENDLESS, stop.signal)).split("\n");
+  // The last file of the first batch is really read: what follows on that runs before any timer.
+  const read = async (name) => {
+    if (name !== "049.txt") return;
+    await readFile(new URL(import.meta.url));
+    setTimeout(() => stop.abort(), 0);
+  };
+  const found = (await search(texts, ENDLESS, stop.signal, read)).split("\n");
   assert.equal(found.pop(), "[interrupted, so the results are partial]");
   assert.deepEqual(
     found,
@@ -55,16 +67,26 @@ test("a stop that comes while a full batch is searched ends the search, with eve
   );
 });
 
+test("a read that fails after the stop is of no interest", async () => {
+  const stop = new AbortController();
+  const read = () => {
+    stop.abort();
+    throw new Error("gone");
+  };
+  assert.equal(await search({ "a.txt": "aa" }, "a", stop.signal, read), "No matches.\n[interrupted, so the results are partial]");
+  await nextTurn(); // a rejection that nobody handles would end the test here
+});
+
 test("files that take a while, but none of them too long, are all searched, and none is named", async () => {
-  // Each letter more takes twice as long: as many as take about 60 ms here, so that the files take longer than the limit together.
+  // Each letter more takes twice as long: as many as take 30 to 60 ms here, so that the files take longer together than a batch may.
   let letters = 16;
   const takes = () => {
     const from = performance.now();
     new RegExp(ENDLESS).test(`${"a".repeat(letters)}b`);
     return performance.now() - from;
   };
-  while (takes() < 60) letters++;
-  const texts = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${String(i).padStart(2, "0")}.txt`, `aa\n${"a".repeat(letters)}b\naaa`]));
+  while (takes() < 30) letters++;
+  const texts = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${String(i).padStart(2, "0")}.txt`, `aa\n${"a".repeat(letters)}b\naaa`]));
   const found = await search(texts, ENDLESS);
   assert.equal(
     found,
