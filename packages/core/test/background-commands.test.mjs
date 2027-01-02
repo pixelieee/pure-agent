@@ -502,12 +502,25 @@ describe("with a run", () => {
     return { agent: new Agent({ client, executor: exec, tools: commands.tools, background: commands, ...more }), commands, client, started };
   }
 
-  test("an interrupt while a service starts ends the wait at once, and stops the service", async () => {
-    const { agent, commands, started } = agentWith({ command: "serve", service: true }, {}, {});
+  test("an interrupt while a service starts ends the wait at once, and stops the service", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] }); // so that the wait can't run out by itself
+    const { agent, commands } = agentWith({ command: "serve", service: true }, {}, {});
     const run = agent.stream("serve it");
-    await started("serve");
+    let result;
+    void run.result.then((r) => (result = r));
+    // The fake model answers after a timer, too: 100 ms in all, far less than the 10 seconds of the wait.
+    const pass = async (done) => {
+      for (let i = 0; i < 100 && !done(); i++) {
+        await tick();
+        t.mock.timers.tick(1);
+      }
+    };
+    await pass(() => commands.list().length);
+    await tick();
+    assert.equal(commands.list().length, 1);
     run.send({ type: "interrupt" });
-    assert.equal((await run.result).stopReason, "interrupted");
+    await pass(() => result);
+    assert.equal(result?.stopReason, "interrupted");
     assert.equal(commands.list()[0].stoppedBy, "user");
   });
 
