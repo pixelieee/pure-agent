@@ -238,6 +238,9 @@ All notable changes to `@pure-agent/code` (the `pure` command) are recorded here
 
 ### Fixed
 
+- A key typed in `/provider` for a provider whose `keyEnv` ends in `_BASE_URL` (such as `RELAY_BASE_URL`) now moves to a
+  `*_API_KEY` variable instead of being saved under `*_BASE_URL` and ignored at the next start; a key saved that way is removed. A new key for one
+  provider no longer removes another provider's key saved under the `*_BASE_URL` beside it.
 - Saving a file retries a briefly locked rename before falling back to writing in place, and concurrent updates to a settings
   file back off within a short time limit instead of retrying without bound.
 - A message sent in the last turn that `--max-turns` allows is not taken, as nothing would answer it: the TUI sends it with the next
