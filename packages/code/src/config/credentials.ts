@@ -65,6 +65,17 @@ export function readCredentials(home: string): Record<string, unknown> {
   return parse(file, textOf(file));
 }
 
+/** Non-`SAVED` variable names with a non-empty string in `credentials.json`, which `loadCredentials()` does not read. */
+export function unreadSavedKeys(home: string): string[] {
+  try {
+    return Object.entries(readCredentials(home))
+      .filter(([name, v]) => !SAVED.test(name) && typeof v === "string" && v.trim() !== "")
+      .map(([name]) => name);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Why a saved endpoint and its key (`<prefix>_BASE_URL` and `<prefix>_API_KEY`) can't be used with this environment;
  * undefined when they can. Only together: a key must never go to a URL it was not saved with. A key saved without a
